@@ -1,0 +1,3 @@
+--
+-- Nothing to configure (called where a step does not apply, e.g. from configure_2326.sql on Free).
+--

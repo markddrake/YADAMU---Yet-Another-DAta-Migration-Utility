@@ -34,5 +34,14 @@ insert into t_pgvector.embeddings
 select g, (select array_agg(((random() - 0.5) * s.SCALE)::real) from generate_series(1,1536), (select g SCALE) s)::vector(1536)
   from generate_series(1,100) g;
 --
+-- Vector indexes, carried by DDL replay: ivfflat and hnsw, with default and explicit options, on vector, halfvec and sparsevec columns.
+-- They are created after the data is loaded, because ivfflat picks its list centres from the rows that are there.
+--
+create index embeddings_ivfflat on t_pgvector.embeddings using ivfflat (embedding vector_l2_ops) with (lists = 10);
+create index embeddings_hnsw on t_pgvector.embeddings using hnsw (embedding vector_cosine_ops) with (m = 8, ef_construction = 32);
+create index vector_types_hnsw on t_pgvector.vector_types using hnsw (vector_col vector_ip_ops);
+create index vector_types_halfvec_hnsw on t_pgvector.vector_types using hnsw (halfvec_col halfvec_l2_ops);
+create index vector_types_sparsevec_hnsw on t_pgvector.vector_types using hnsw (sparsevec_col sparsevec_l1_ops);
+--
 select id, vector_col, halfvec_col, sparsevec_col from t_pgvector.vector_types order by id;
 --

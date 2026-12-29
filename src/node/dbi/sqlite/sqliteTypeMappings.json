@@ -112,6 +112,10 @@
   , "PGSQL_VECTOR_TYPE"                                    : "PGSQL_VECTOR_TEXT"
   , "PGSQL_HALF_VECTOR_TYPE"                               : "PGSQL_HALFVEC_TEXT"
   , "PGSQL_SPARSE_VECTOR_TYPE"                             : "PGSQL_SPARSEVEC_TEXT"
+  , "ORACLE_VECTOR_TYPE"                                   : "ORACLE_VECTOR_TEXT"
+  , "MSSQL_VECTOR_TYPE"                                    : "MSSQL_VECTOR_TEXT"
+  , "MARIADB_VECTOR_TYPE"                                  : "MARIADB_VECTOR_TEXT"
+  , "MYSQL_VECTOR_TYPE"                                    : "MYSQL_VECTOR_TEXT"
 
   , "MYSQL_SET_TYPE"                                       : "MYSQL_SET_TEXT"
   , "MYSQL_ENUM_TYPE"                                      : "MYSQL_ENUM_TEXT"

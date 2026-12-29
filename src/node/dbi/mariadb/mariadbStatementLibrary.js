@@ -18,6 +18,17 @@ class MariadbStatementLibrary {
   static get SQL_GET_MAX_ALLOWED_PACKET()                     { return _SQL_GET_MAX_ALLOWED_PACKET }
   static get SQL_SET_MAX_ALLOWED_PACKET()                     { return _SQL_SET_MAX_ALLOWED_PACKET }
 
+  static get POST_DATA_MARKER()                               { return _POST_DATA_MARKER }
+  static get DATA_MARKER()                                    { return _DATA_MARKER }
+  static get SQL_MODE_MARKER()                                { return _SQL_MODE_MARKER }
+  static get SQL_DDL_SEQUENCES()                              { return _SQL_DDL_SEQUENCES }
+  static get SQL_DDL_TABLES()                                 { return _SQL_DDL_TABLES }
+  static get SQL_DDL_SPATIAL_COLUMNS()                        { return _SQL_DDL_SPATIAL_COLUMNS }
+  static get SQL_DDL_VIEWS()                                  { return _SQL_DDL_VIEWS }
+  static get SQL_DDL_ROUTINES()                               { return _SQL_DDL_ROUTINES }
+  static get SQL_DDL_TRIGGERS()                               { return _SQL_DDL_TRIGGERS }
+  static get SQL_TARGET_TABLE_RESTRICTIONS()                  { return _SQL_TARGET_TABLE_RESTRICTIONS }
+
   get SQL_SCHEMA_INFORMATION() {
      this._SQL_SCHEMA_INFORMATION = this._SQL_SCHEMA_INFORMATION || (() => { 
        return `select c.table_schema "TABLE_SCHEMA"   
@@ -45,6 +56,9 @@ class MariadbStatementLibrary {
               ,concat(
                 '[',
                 group_concat(case 
+                               when data_type = 'vector' then
+                                 -- The size constraint of a vector is its dimension. CHARACTER_MAXIMUM_LENGTH is its size in bytes, 4 per float32 value.
+                                 json_array(character_maximum_length div 4)
                                when column_type = 'tinyint(1)' then
                                  ${this.dbi.DATA_TYPES.storageOptions.TINYINT1_IS_BOOLEAN ? 'json_array()' : 'json_array(3)'}
                                when column_type = 'bit(1)' then
@@ -144,3 +158,55 @@ const _SQL_RELEASE_SAVE_POINT         = `RELEASE SAVEPOINT ${YadamuConstants.SAV
 const _SQL_GET_MAX_ALLOWED_PACKET = `SELECT @@MAX_ALLOWED_PACKET`
 
 const _SQL_SET_MAX_ALLOWED_PACKET = `SET GLOBAL MAX_ALLOWED_PACKET=${MariadbConstants.MAX_ALLOWED_PACKET}`
+
+/*
+**
+** DDL generation (MariadbDBI.generateDDL). The driver returns each row as an array, so the columns are read by position.
+**
+*/
+
+// A statement marked POST_DATA is applied after the data is loaded, one marked DATA after the data is loaded and never by a DDL_ONLY operation.
+
+const _POST_DATA_MARKER = '/* YADAMU:POST_DATA */ '
+
+const _DATA_MARKER      = '/* YADAMU:DATA */ '
+
+// A statement marked '/* YADAMU:SQL_MODE=<sql_mode> COLLATION=<collation_connection> */ ' is executed with that sql_mode and collation_connection.
+
+const _SQL_MODE_MARKER  = '/* YADAMU:SQL_MODE='
+
+// [SEQUENCE_NAME]
+
+const _SQL_DDL_SEQUENCES = `select TABLE_NAME from information_schema.TABLES where TABLE_SCHEMA = ? and TABLE_TYPE = 'SEQUENCE' order by TABLE_NAME`
+
+// [TABLE_NAME]
+
+const _SQL_DDL_TABLES = `select TABLE_NAME from information_schema.TABLES where TABLE_SCHEMA = ? and TABLE_TYPE = 'BASE TABLE' order by TABLE_NAME`
+
+// [TABLE_NAME, COLUMN_NAME, SRID]: SHOW CREATE TABLE leaves out a spatial column's REF_SYSTEM_ID. GEOMETRY_COLUMNS reports the column's name as G_GEOMETRY_COLUMN.
+
+const _SQL_DDL_SPATIAL_COLUMNS = `select G_TABLE_NAME, G_GEOMETRY_COLUMN, SRID from information_schema.GEOMETRY_COLUMNS where G_TABLE_SCHEMA = ? and SRID <> 0`
+
+// [VIEW_NAME, VIEW_DEFINITION]: VIEW_DEFINITION qualifies a reference to a view with its schema, which is how the views a view uses are found.
+
+const _SQL_DDL_VIEWS = `select TABLE_NAME, VIEW_DEFINITION from information_schema.VIEWS where TABLE_SCHEMA = ? order by TABLE_NAME`
+
+// [ROUTINE_TYPE, ROUTINE_NAME]: packages exist only in Oracle mode, and are not exported.
+
+const _SQL_DDL_ROUTINES = `select ROUTINE_TYPE, ROUTINE_NAME from information_schema.ROUTINES where ROUTINE_SCHEMA = ? and ROUTINE_TYPE in ('FUNCTION','PROCEDURE') order by ROUTINE_TYPE, ROUTINE_NAME`
+
+// [TRIGGER_NAME, EVENT_OBJECT_TABLE]: SHOW CREATE TRIGGER leaves out FOLLOWS and PRECEDES, so the triggers are created in the order in which they fire.
+
+const _SQL_DDL_TRIGGERS = `select TRIGGER_NAME, EVENT_OBJECT_TABLE from information_schema.TRIGGERS where TRIGGER_SCHEMA = ? order by EVENT_OBJECT_TABLE, ACTION_TIMING, EVENT_MANIPULATION, ACTION_ORDER`
+
+// [TABLE_NAME, COLUMN_NAME, IS_GENERATED, SRID, IS_SET, VECTOR_DIMENSIONS]: a vector's CHARACTER_MAXIMUM_LENGTH is its size in bytes, 4 per float32 value.
+
+const _SQL_TARGET_TABLE_RESTRICTIONS =
+`select c.TABLE_NAME, c.COLUMN_NAME, case when c.IS_GENERATED = 'ALWAYS' then 1 else 0 end IS_GENERATED, g.SRID, case when c.DATA_TYPE = 'set' then 1 else 0 end IS_SET, case when c.DATA_TYPE = 'vector' then c.CHARACTER_MAXIMUM_LENGTH div 4 end VECTOR_DIMENSIONS
+   from information_schema.COLUMNS c
+        join information_schema.TABLES t
+          on t.TABLE_SCHEMA = c.TABLE_SCHEMA and t.TABLE_NAME = c.TABLE_NAME and t.TABLE_TYPE = 'BASE TABLE'
+        left join information_schema.GEOMETRY_COLUMNS g
+          on g.G_TABLE_SCHEMA = c.TABLE_SCHEMA and g.G_TABLE_NAME = c.TABLE_NAME and g.G_GEOMETRY_COLUMN = c.COLUMN_NAME and g.SRID <> 0
+  where c.TABLE_SCHEMA = ?
+    and (c.IS_GENERATED = 'ALWAYS' or g.SRID is not null or c.DATA_TYPE in ('set','vector'))`

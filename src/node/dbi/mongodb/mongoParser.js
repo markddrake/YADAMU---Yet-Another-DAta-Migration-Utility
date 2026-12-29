@@ -1,4 +1,7 @@
 
+import mongodb      from 'mongodb'
+const { Binary } = mongodb
+
 import YadamuParser from '../base/yadamuParser.js'
 
 class MongoParser extends YadamuParser {
@@ -52,6 +55,24 @@ class MongoParser extends YadamuParser {
 		 case 'binData':
 		   return (row,idx)  => {
              row[idx] = row[idx].buffer;
+		   }
+		 case 'vector':
+		   // A BinData subtype 9 vector is exported as an array of numbers: its float32 or int8 values, or the bits (0 or 1) of a packed bit vector.
+		   return (row,idx) => {
+		     const value = row[idx]
+		     switch ((value.sub_type === Binary.SUBTYPE_VECTOR) ? value.buffer[0] : undefined) {
+		       case Binary.VECTOR_TYPE.Float32:
+		         row[idx] = Array.from(value.toFloat32Array())
+		         break
+		       case Binary.VECTOR_TYPE.Int8:
+		         row[idx] = Array.from(value.toInt8Array())
+		         break
+		       case Binary.VECTOR_TYPE.PackedBit:
+		         row[idx] = Array.from(value.toBits())
+		         break
+		       default:
+		         row[idx] = value.buffer
+		     }
 		   }
          case 'objectId':
 		   return (row,idx)  => {

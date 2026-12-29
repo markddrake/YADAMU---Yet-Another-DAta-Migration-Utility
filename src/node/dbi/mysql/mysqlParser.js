@@ -19,6 +19,11 @@ class MySQLParser extends YadamuParser {
 		   return (row,idx) => {
 			  row[idx] = row[idx].split(',')
 		   }
+		 case this.dbi.DATA_TYPES.MYSQL_VECTOR_TYPE:
+		   // mysql2 returns a null vector as an empty array. MySQL cannot store an empty vector, so an empty array is always a null.
+		   return (row,idx) => {
+			  row[idx] = (row[idx].length === 0) ? null : row[idx]
+		   }
 		 default:
 		   return null
 	  }

@@ -40,12 +40,23 @@
 , "AdventureWorksDW_AWA" : { "vendor": "mssql",    "file" : "AdventureWorksDW.json",  "source" : {"database": "AdventureWorksAll",    "owner": "dbo"}}
 , "postgresDataTypes"    : { "vendor": "postgres", "file" : "postgresTypes.json",     "source" : {"schema" : "t_postgres" }}
 , "postgresDDL"          : { "vendor": "postgres", "file" : "postgresDDL.json",       "source" : {"schema" : "t_pgddl" }}
+, "mssqlDDL"             : { "vendor": "mssql",    "file" : "mssqlDDL.json",          "source" : {"database": "YADAMU_DDL",           "owner": "t_msddl"        }}
+, "mysqlDDL"             : { "vendor": "mysql",    "file" : "mysqlDDL.json",          "source" : {"schema" : "t_myddl" }}
+, "mariadbDDL"           : { "vendor": "mariadb",  "file" : "mariadbDDL.json",        "source" : {"schema" : "t_mrddl" }}
+, "oracleVector"         : { "vendor": "oracle",   "file" : "oracleVector.json",      "source" : {"schema" : "T_ORAVECTOR" }}
+, "mssqlVector"          : { "vendor": "mssql",    "file" : "mssqlVector.json",       "source" : {"database": "YADAMU_VECTOR",        "owner": "t_msvector"     }}
+, "mariadbVector"        : { "vendor": "mariadb",  "file" : "mariadbVector.json",     "source" : {"schema" : "t_mrvector" }}
+, "postgresVector"       : { "vendor": "postgres", "file" : "postgresVector.json",    "source" : {"schema" : "t_pgvector" }}
+, "mysqlVector"          : { "vendor": "mysql",    "file" : "mysqlVector.json",       "source" : {"schema" : "t_myvector" }}
+, "mongoVector"          : { "vendor": "mongodb",  "file" : "mongoVector.json",       "source" : {"database" : "t_mgvector" }}
 , "teradataDataTypes"    : { "vendor": "teradata", "file" : "teradataTypes.json",     "source" : {"schema" : "t_teradata" }}
 , "datasetLocation" : {
     "oracle"    : "oracle"
   , "mssql"     : "mssql"
   , "mysql"     : "mysql"
+  , "mariadb"   : "mariadb"
   , "postgres"  : "postgres"
+  , "mongodb"   : "mongodb"
   } 
 }                   
 

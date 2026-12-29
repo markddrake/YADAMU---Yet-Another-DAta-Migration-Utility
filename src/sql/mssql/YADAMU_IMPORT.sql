@@ -147,6 +147,7 @@ begin
         when (@DATA_TYPE_LENGTH > 7)                                                           then concat(@MSSQL_DATA_TYPE,'(7)')
                                                                                                else @MSSQL_DATA_TYPE
       end                                                                                     
+    when (@MSSQL_DATA_TYPE = 'vector') and ((@DATA_TYPE_LENGTH is NULL) or (cast(SERVERPROPERTY('ProductMajorVersion') as int) < 17)) then 'json'
                                                                                                else @MSSQL_DATA_TYPE
   end
 end;
@@ -207,7 +208,8 @@ begin
 			   m."MSSQL_TYPE"
 		   end "MSSQL_TYPE"	 
           ,CAST(JSON_VALUE(s.VALUE,'$[0]') as BIGINT) "DATA_TYPE_LENGTH" 
-		  ,CAST(JSON_VALUE(s.VALUE,'$[1]') as BIGINT) "DATA_TYPE_SCALE"
+		  ,TRY_CAST(JSON_VALUE(s.VALUE,'$[1]') as BIGINT) "DATA_TYPE_SCALE"
+		  ,JSON_VALUE(s.VALUE,'$[1]') "VECTOR_BASE_TYPE"
       FROM OPENJSON(@COLUMN_NAMES_ARRAY) c
       JOIN OPENJSON(@DATA_TYPES_ARRAY) t on c."KEY" = t."KEY"
       JOIN OPENJSON(@SIZE_CONSTRAINTS_ARRAY) s on c."KEY" = s."KEY"    
@@ -225,6 +227,8 @@ begin
                                'bit'
                              when "TARGET_DATA_TYPE" = 'json' then
                                CONCAT('nvarchar(max) CHECK(ISJSON("',"COLUMN_NAME",'") > 0)')
+                             when "TARGET_DATA_TYPE" = 'vector' then
+                               CONCAT('vector(',"DATA_TYPE_LENGTH",case when "VECTOR_BASE_TYPE" = 'float16' then ', float16' end,')')
                              when TARGET_DATA_TYPE LIKE '%(%)%' then
                                "TARGET_DATA_TYPE"
                              when "TARGET_DATA_TYPE" in('text','ntext')  then
@@ -314,6 +318,8 @@ begin
                           case            
                             when "TARGET_DATA_TYPE" = 'json' then
                               'nvarchar(max)'                
+                            when "TARGET_DATA_TYPE" = 'vector' then
+                              'nvarchar(max)'
                             when "TARGET_DATA_TYPE" = @BLOB_TYPE then
 							  @CLOB_TYPE
                             when (CHARINDEX('(',"TARGET_DATA_TYPE") > 0) then
@@ -351,7 +357,8 @@ begin
                             else 
                               "TARGET_DATA_TYPE"
                           end,
-                          ' ''$[',"INDEX",']'''
+                          ' ''$[',"INDEX",']''',
+                          case when "TARGET_DATA_TYPE" = 'vector' then ' AS JSON' end
                         )
                         ,','                    
                    )

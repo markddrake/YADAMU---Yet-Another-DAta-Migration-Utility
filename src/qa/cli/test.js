@@ -593,6 +593,11 @@ class Test extends YadamuCLI {
 	, compare : this.getTargetMapping(sourceDatabase,task,this.TARGET_SCHEMA_SUFFIX)
 	}
 		
+	// A copy between databases from different vendors creates its tables from the metadata, so the schema the data is copied back into is created the same way, with
+	// MODE=YADAMU_DDL, rather than from the source's DDL. A copy between databases from the same vendor, or to and from files, keeps the schema created from the source's DDL.
+	const fileBased = ['file','loader','awsS3','azure']
+	const crossVendorCopy = (sourceDatabase !== targetDatabase) && !fileBased.includes(sourceDatabase) && !fileBased.includes(targetDatabase)
+
 	let jobName = "CLONE"
 	let job = {
 	  source : {
@@ -609,10 +614,17 @@ class Test extends YadamuCLI {
 		       ? 'DDL_ONLY' 
 			   : homogeneousCopy && !stagedCopy 
 			   ? 'DDL_AND_DATA' 
+			   : crossVendorCopy
+			   ? 'YADAMU_DDL'
 			   : 'DDL_ONLY' 
 	  }
 	  , abortOnError : true
 	  , recreateSchema : this.RECREATE_SCHEMA
+	}
+	// A YADAMU_DDL clone is the baseline the data is copied back into, so it must match the source. The identifier mapping file is meant for the target database,
+	// and it would change the data types of the clone's tables. A homogeneous clone is the copy under test, so it keeps the mapping file.
+	if (job.parameters.MODE === 'YADAMU_DDL') {
+	  delete job.parameters.IDENTIFIER_MAPPING_FILE
 	}
 	jobs[jobName] = job
 	batch.push(jobName)
@@ -705,7 +717,8 @@ class Test extends YadamuCLI {
           , MODE: 'DATA_ONLY' 
           }
         , abortOnError   : true
-        , recreateSchema : this.RECREATE_SCHEMA
+		// A homogeneous staged copy loads the schema created by the CLONE job from the source's DDL (Stage --[DATA_ONLY]-> Compare), so it must not recreate it from the staged metadata.
+        , recreateSchema : homogeneousCopy ? false : this.RECREATE_SCHEMA
         }
         jobs[jobName] = job
         batch.push(jobName)

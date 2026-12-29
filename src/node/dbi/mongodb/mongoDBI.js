@@ -8,7 +8,7 @@ import {
 /* Database Vendors API */                                    
 
 import mongodb from 'mongodb'
-const { MongoClient } = mongodb;
+const { MongoClient, Binary } = mongodb;
 
 /* Yadamu Core */                                    
 							          
@@ -689,6 +689,55 @@ class MongoDBI extends YadamuDBI {
     return result
   }
 
+  /*
+  **
+  ** A vector is a BinData subtype 9 value, whose first byte is its element type: float32, int8 or packed bits. The server reports a vector as binData, so the values of each
+  ** binData field are sampled. A field whose sampled values are all vectors of the same element type is a vector, with the largest number of elements and the element type
+  ** as its size constraint, e.g. [1536,"FLOAT32"]. The number of elements of a packed bit vector is its number of bits: the second byte is the padding in its last byte.
+  **
+  */
+
+  static get VECTOR_FORMATS() {
+    return {
+      [Binary.VECTOR_TYPE.Float32]   : 'FLOAT32'
+    , [Binary.VECTOR_TYPE.Int8]      : 'INT8'
+    , [Binary.VECTOR_TYPE.PackedBit] : 'BINARY'
+    }
+  }
+
+  async identifyVectors(collection,tableInfo) {
+    for (const [idx,dataType] of tableInfo.DATA_TYPE_ARRAY.entries()) {
+      if (dataType !== 'binData') {
+        continue
+      }
+      const columnName = tableInfo.COLUMN_NAME_ARRAY[idx]
+      const operation = `${collection.collectionName}.find({"${columnName}":{"$type":"binData"}})`
+      this.SQL_TRACE.trace(this.traceMongo(operation))
+      let cursor = collection.find({[columnName] : {"$type" : "binData"}},{projection : {_id : 0, [columnName] : 1}})
+      if (this.MONGO_SAMPLE_LIMIT !== 0) {
+        cursor = cursor.limit(this.MONGO_SAMPLE_LIMIT || 1000)
+      }
+      let format = undefined
+      let dimensions = 0
+      for await (const document of cursor) {
+        const value = document[columnName]
+        const valueFormat = (value.sub_type === Binary.SUBTYPE_VECTOR) ? MongoDBI.VECTOR_FORMATS[value.buffer[0]] : undefined
+        if ((valueFormat === undefined) || ((format !== undefined) && (format !== valueFormat))) {
+          format = undefined
+          break
+        }
+        format = valueFormat
+        const elements = (format === 'FLOAT32') ? (value.buffer.length - 2) / 4 : (format === 'INT8') ? value.buffer.length - 2 : ((value.buffer.length - 2) * 8) - (value.buffer[1] & 7)
+        dimensions = Math.max(dimensions,elements)
+      }
+      await cursor.close()
+      if (format !== undefined) {
+        tableInfo.DATA_TYPE_ARRAY[idx] = this.DATA_TYPES.MONGO_VECTOR_TYPE
+        tableInfo.SIZE_CONSTRAINT_ARRAY[idx] = [dimensions,format]
+      }
+    }
+  }
+
   async getSchemaMetadata() {
       
     const collections = (await this.collections()).filter((collection) => {
@@ -811,6 +860,7 @@ class MongoDBI extends YadamuDBI {
 				}
 			    tableInfo.DATA_TYPE_ARRAY.push(dataType)
 			  })
+			  await this.identifyVectors(collection,tableInfo)
             }
             else {
               tableInfo.SIZE_CONSTRAINT_ARRAY = new Array(tableInfo.COLUMN_NAME_ARRAY.length).fill([])

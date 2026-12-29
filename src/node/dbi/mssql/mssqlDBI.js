@@ -91,6 +91,13 @@ class MsSQLDBI extends YadamuDBI {
 	return MsSQLDBI.DBI_PARAMETERS
   }
 
+  // node-mssql's default pool.max, and the pooled connections the manager may hold (a transaction and a request) while its workers copy.
+  static get DRIVER_POOL_MAX()          { return 10 }
+  static get MANAGER_POOL_CONNECTIONS() { return 2 }
+
+  // DDL statements that SQL Server cannot run inside a user transaction.
+  static get NON_TRANSACTIONAL_DDL()    { return /^(alter database scoped configuration|create vector index) /i }
+
   // Instance level getters.. invoke as this.METHOD
 
   // Not available until configureConnection() has been called 
@@ -439,6 +446,10 @@ class MsSQLDBI extends YadamuDBI {
             // statement.input(column,sql.Xml)
             statement.input(column,sql.NVarChar(sql.MAX))
             break;
+          case this.DATA_TYPES.MSSQL_VECTOR_TYPE:
+            // The driver has no vector type: SQL Server converts the text of a JSON array.
+            statement.input(column,sql.VarChar(sql.MAX))
+            break;
           case this.DATA_TYPES.XML_TYPE:
             // statement.input(column,sql.Xml)
             statement.input(column,sql.NVarChar(sql.MAX))
@@ -536,6 +547,23 @@ class MsSQLDBI extends YadamuDBI {
     }
   }
 
+  getPoolProperties() {
+
+    /*
+    **
+    ** In-process workers share the manager's pool (see setWorkerConnection()), and each worker holds one of its connections while it copies a table.
+    ** The driver's default pool (max 10, 30 s acquire timeout) therefore cannot serve PARALLEL > 8: a worker that cannot acquire a connection within 30 s fails.
+    ** Unless the connection properties set pool.max, allow one connection per worker plus headroom for the manager.
+    **
+    */
+
+    const poolMax = (parseInt(this.yadamu.PARALLEL) || 0) + MsSQLDBI.MANAGER_POOL_CONNECTIONS
+    if ((this.CONNECTION_PROPERTIES.pool?.max !== undefined) || (poolMax <= MsSQLDBI.DRIVER_POOL_MAX)) {
+      return this.CONNECTION_PROPERTIES
+    }
+    return { ...this.CONNECTION_PROPERTIES, pool : { ...this.CONNECTION_PROPERTIES.pool, max : poolMax }}
+  }
+
   async createConnectionPool() {
       
     // this.LOGGER.trace([this.DATABASE_VENDOR,this.ROLE],`createConnectionPool()`)
@@ -549,7 +577,7 @@ class MsSQLDBI extends YadamuDBI {
       const sqlStartTime = performance.now()
       stack = new Error().stack;
       operation = 'sql.connectionPool()'
-      this.pool = new sql.ConnectionPool(this.CONNECTION_PROPERTIES)
+      this.pool = new sql.ConnectionPool(this.getPoolProperties())
       this.pool.on('error',(err, p) => {
         const cause = err instanceof DatabaseError ? err : this.getDatabaseException(err,stack,`${operation}.onError()`)
         if (!cause.suppressedError())  {
@@ -747,7 +775,7 @@ class MsSQLDBI extends YadamuDBI {
 	}
   }
   
-  createBulkOperation(database, tableName, columnList, dataTypes) {
+  createBulkOperation(database, tableName, columnList, dataTypes, notNullColumns = []) {
     
 	const table = new sql.Table(database + '.' + this.CURRENT_SCHEMA + '.' + tableName)
     table.create = false
@@ -831,6 +859,10 @@ class MsSQLDBI extends YadamuDBI {
           break;
         case this.DATA_TYPES.JSON_TYPE:
           table.columns.add(columnList[idx],sql.NVarChar(sql.MAX), {nullable: true});
+          break;
+        case this.DATA_TYPES.MSSQL_VECTOR_TYPE:
+          // The driver has no vector type: SQL Server converts the text of a JSON array.
+          table.columns.add(columnList[idx],sql.VarChar(sql.MAX), {nullable: true});
           break;
         case this.DATA_TYPES.XML_TYPE:
           // Added to Unsupported
@@ -935,6 +967,8 @@ class MsSQLDBI extends YadamuDBI {
           this.LOGGER.warning([this.DATABASE_VENDOR,`BCP`,`"${tableName}"`],`Unmapped data type [${dataType.type}].`);
       }
     })
+	// A bulk insert into a column that does not accept nulls, e.g. in a table created from the source DDL, fails ("Invalid column type from bcp client") unless the column is declared as not nullable.
+	table.columns.forEach((column) => { if (notNullColumns.includes(column.name)) { column.nullable = false } })
     return table
   }
  
@@ -1058,23 +1092,40 @@ class MsSQLDBI extends YadamuDBI {
     
   }
     
-  async bulkInsert(bulkOperation) {
+  async bulkInsert(bulkOperation,identityInsertTable) {
 
     // this.LOGGER.trace([`${this.constructor.name}.bulkInsert()`,this.getWorkerNumber()],``)
-     
+
     let stack
     let attemptReconnect = this.ATTEMPT_RECONNECTION;
     let operation = `BCP Operation: ${bulkOperation.path}. [${bulkOperation.rows.length}] rows.`
     this.SQL_TRACE.comment(operation)
-   
-    
+
+
     while (true) {
-      // Exit with result or exception.  
-      try {		
+      // Exit with result or exception.
+      try {
         const sqlStartTime = performance.now()
         stack = new Error().stack
         const request = this.getRequest()
-        const results = await request.bulk(bulkOperation)
+		let results
+		try {
+		  // A bulk insert keeps the identity values it is given. Without keepNulls it loads a column's default in place of a NULL, also in a column that accepts nulls.
+          results = await request.bulk(bulkOperation,{keepNulls: true})
+		} catch (e) {
+		  if (identityInsertTable) {
+			/*
+			**
+			** A failed bulk insert into a table with an identity column, e.g. a duplicate key, leaves IDENTITY_INSERT on for that table in the session. The session keeps it after
+			** a rollback and when the connection returns to the pool, and a bulk insert into any other identity table on that connection then fails, and rolls back its transaction.
+			** It is turned off in a batch: a SET sent with request.query() runs in sp_executesql and ends with it. An error that rolls the transaction back leaves IDENTITY_INSERT off,
+			** and the transaction can no longer be used, so a failure here is ignored.
+			**
+			*/
+		    await this.getRequest().batch(`set identity_insert ${identityInsertTable} off`).catch(() => {})
+		  }
+		  throw e
+		}
         // this.LOGGER.trace([`${this.constructor.name}.bulkInsert()`,this.getWorkerNumber()],`done`)
         this.SQL_TRACE.traceTiming(sqlStartTime,performance.now())
         return results;
@@ -1122,15 +1173,59 @@ class MsSQLDBI extends YadamuDBI {
   }     
  
   async _executeDDL(ddl) {
-    
-    await this.beginTransaction()     
+
+	/*
+	**
+	** Statements marked POST_DATA (indexes, foreign keys and triggers) and DATA (sequence and identity values) are deferred until finalizeData(), so the data is loaded without them.
+	** A DDL_ONLY operation applies the POST_DATA statements immediately, and never applies the DATA statements.
+	**
+	*/
+
+	const statements = ddl.filter((ddlStatement) => { return ddlStatement }).map((ddlStatement) => { return ddlStatement.replace(/%%SCHEMA%%/g,this.CURRENT_SCHEMA) })
+
+	const isPostData = (ddlStatement) => { return ddlStatement.startsWith(this.STATEMENT_LIBRARY_CLASS.POST_DATA_MARKER) }
+	const isData     = (ddlStatement) => { return ddlStatement.startsWith(this.STATEMENT_LIBRARY_CLASS.DATA_MARKER) }
+
+	const immediate = statements.filter((ddlStatement) => { return !isPostData(ddlStatement) && !isData(ddlStatement) })
+	const deferred  = statements.filter((ddlStatement) => { return isPostData(ddlStatement) || isData(ddlStatement) })
+
+	if (this.MODE === 'DDL_ONLY') {
+	  immediate.push(...deferred.filter(isPostData))
+	  this.DEFERRED_DDL = []
+	}
+	else {
+	  this.DEFERRED_DDL = deferred
+	}
+
+	// SQL Server keeps the text of a trigger, view, function or procedure, including any leading comment, so remove the markers before the statements are executed.
+	const removeMarker = (ddlStatement) => { return isPostData(ddlStatement) ? ddlStatement.substring(this.STATEMENT_LIBRARY_CLASS.POST_DATA_MARKER.length) : isData(ddlStatement) ? ddlStatement.substring(this.STATEMENT_LIBRARY_CLASS.DATA_MARKER.length) : ddlStatement }
+	this.DEFERRED_DDL = this.DEFERRED_DDL.map(removeMarker)
+	return await this.applyDDL(immediate.map(removeMarker))
+  }
+
+  async applyDDL(statements) {
+
+    await this.beginTransaction()
 
     await this.createSchema(this.CURRENT_SCHEMA)
     // Cannot use Promise.all with mssql Transaction class
 	let results = []
-    for (let ddlStatement of ddl) {
-      ddlStatement = ddlStatement.replace(/%%SCHEMA%%/g,this.CURRENT_SCHEMA)
+    for (const ddlStatement of statements) {
       try {
+        if (MsSQLDBI.NON_TRANSACTIONAL_DDL.test(ddlStatement)) {
+          // alter database scoped configuration and create vector index cannot run inside a user transaction.
+          await this.commitTransaction()
+          try {
+            if (/^alter database scoped configuration set preview_features = on$/i.test(ddlStatement)) {
+              this.LOGGER.ddl([this.DATABASE_VENDOR,this.ROLE],`Enabling PREVIEW_FEATURES in the target database: the source database has them enabled, and its schema has float16 vectors or vector indexes.`)
+            }
+            results.push(await this.executeSQL(ddlStatement))
+          } finally {
+            // The remaining statements, and the rollback after a failure, need a transaction.
+            await this.beginTransaction()
+          }
+          continue
+        }
         // May need to use executeBatch if we support SQL Server 2000.
         results.push(await this.executeSQL(ddlStatement))
       } catch (e) {
@@ -1143,6 +1238,185 @@ class MsSQLDBI extends YadamuDBI {
 	return results;
   }
     
+  async finalizeData() {
+	try {
+	  if (this.DEFERRED_DDL?.length > 0) {
+	    const startTime = performance.now()
+	    const results = await this.applyDDL(this.DEFERRED_DDL)
+	    this.DEFERRED_DDL = []
+	    if (results instanceof Error) {
+	      throw results
+	    }
+	    this.LOGGER.ddl([this.DATABASE_VENDOR],`Executed ${results.length} deferred DDL operations. Elapsed time: ${YadamuLibrary.stringifyDuration(performance.now() - startTime)}s.`)
+	  }
+	} finally {
+	  await this.restoreConstraints()
+	}
+  }
+
+  /*
+  **
+  ** A load into tables that already exist, e.g. tables created from the source's DDL, is checked against their foreign keys and check constraints, and fires their triggers.
+  ** Rows can then be rejected because the rows they refer to have not been loaded yet, and a bulk load leaves the constraints it does not check marked as not trusted.
+  ** So the enabled constraints and triggers are suspended for the load, and finalizeData() restores each one to its prior state, checking the loaded rows against the constraints that were trusted.
+  ** A table with a vector index (SQL Server 2025) is read only, so its vector indexes are dropped for the load and recreated by finalizeData(). The statement that
+  ** recreates each one is logged before it is dropped.
+  **
+  */
+
+  async generateStatementCache(schema) {
+	if (schema !== '%%SCHEMA%%') {
+	  await this.enablePreviewFeaturesForMetadata()
+	}
+	if ((schema !== '%%SCHEMA%%') && (this.MODE !== 'DDL_ONLY')) {
+	  await this.suspendConstraints(schema)
+	}
+	return await super.generateStatementCache(schema)
+  }
+
+  /*
+  **
+  ** float16 vectors (SQL Server 2025) need the database scoped configuration PREVIEW_FEATURES. A table created from the metadata, rather than from the source's DDL,
+  ** e.g. by an upload, has no DDL statement that turns it on, so it is turned on here when the metadata has a float16 vector: the source database had it on.
+  ** ALTER DATABASE SCOPED CONFIGURATION cannot run inside a user transaction.
+  **
+  */
+
+  async enablePreviewFeaturesForMetadata() {
+	const float16 = Object.values(this.metadata || {}).some((tableMetadata) => {
+	  return tableMetadata.dataTypes?.some((dataType,idx) => { return (DataTypes.decomposeDataType(dataType).type.toLowerCase() === this.DATA_TYPES.MSSQL_VECTOR_TYPE) && (tableMetadata.sizeConstraints?.[idx]?.[1] === 'float16') })
+	})
+	if ((this.DATABASE_VERSION >= 17) && float16) {
+	  const results = await this.executeSQL(`select cast(value as nvarchar(16)) "VALUE" from sys.database_scoped_configurations where name = 'PREVIEW_FEATURES'`)
+	  if (!['1','ON'].includes(results.recordset[0]?.VALUE?.toUpperCase())) {
+	    this.LOGGER.ddl([this.DATABASE_VENDOR,this.ROLE],`Enabling PREVIEW_FEATURES in the target database: the source schema has float16 vectors.`)
+	    const inTransaction = this.TRANSACTION_IN_PROGRESS
+	    if (inTransaction) {
+	      await this.commitTransaction()
+	    }
+	    try {
+	      await this.executeSQL(`alter database scoped configuration set preview_features = on`)
+	    } finally {
+	      if (inTransaction) {
+	        await this.beginTransaction()
+	      }
+	    }
+	  }
+	}
+  }
+
+  quoteIdentifier(identifier) {
+	return `[${identifier.replace(/]/g,']]')}]`
+  }
+
+  async finalizeCopy() {
+	// A loader copy has no DBWriter to call finalizeData(). Restore what generateStatementCache() suspended for the load.
+	await super.finalizeCopy()
+	await this.finalizeData()
+  }
+
+  async destroy(err) {
+	// The load failed before finalizeData(): restore the constraints and triggers it suspended, once the workers have finished with the tables.
+	if (this.SUSPENDED_CONSTRAINTS?.length > 0) {
+	  try {
+	    await this.workersFinished()
+	    if (this.TRANSACTION_IN_PROGRESS) {
+	      await this.rollbackTransaction()
+	    }
+	    await this.restoreConstraints()
+	  } catch (e) {
+	    this.LOGGER.handleException([this.DATABASE_VENDOR,'DESTROY','RESTORE CONSTRAINTS'],e)
+	  }
+	}
+	await super.destroy(err)
+  }
+
+  async suspendConstraints(schema) {
+	const tableNames = Object.values(this.metadata).map((tableMetadata) => { return tableMetadata.tableName })
+	const results = await this.executeSQL(this.STATEMENT_LIBRARY_CLASS.SQL_ENABLED_CONSTRAINTS, { inputs: [{name: "SCHEMA", type: sql.NVarChar(128), value: schema}]})
+	const suspended = results.recordset.filter((row) => { return tableNames.includes(row.TABLE_NAME) }).map((row) => { return {...row, SCHEMA: schema} })
+	this.SUSPENDED_CONSTRAINTS = this.SUSPENDED_CONSTRAINTS || []
+	for (const row of suspended) {
+	  const tableName = `${this.quoteIdentifier(row.SCHEMA)}.${this.quoteIdentifier(row.TABLE_NAME)}`
+	  await this.executeSQL(row.OBJECT_TYPE === 'TRIGGER' ? `disable trigger ${this.quoteIdentifier(row.SCHEMA)}.${this.quoteIdentifier(row.OBJECT_NAME)} on ${tableName}` : `alter table ${tableName} nocheck constraint ${this.quoteIdentifier(row.OBJECT_NAME)}`)
+	  this.SUSPENDED_CONSTRAINTS.push(row)
+	}
+	if (suspended.length > 0) {
+	  this.LOGGER.ddl([this.DATABASE_VENDOR],`Suspended ${suspended.length} constraints and triggers for the load.`)
+	}
+	if (this.DATABASE_VERSION >= 17) {
+	  const vectorIndexes = await this.executeSQL(this.STATEMENT_LIBRARY_CLASS.SQL_VECTOR_INDEXES, { inputs: [{name: "SCHEMA", type: sql.NVarChar(128), value: schema}]})
+	  for (const row of vectorIndexes.recordset.filter((row) => { return tableNames.includes(row.TABLE_NAME) })) {
+	    this.LOGGER.ddl([this.DATABASE_VENDOR,'SUSPEND',row.TABLE_NAME,row.OBJECT_NAME],`Dropping vector index "${row.OBJECT_NAME}" for the load: a table with a vector index is read only. It is recreated after the load by: ${row.CREATE_STATEMENT}`)
+	    await this.executeSQL(`drop index ${this.quoteIdentifier(row.OBJECT_NAME)} on ${this.quoteIdentifier(schema)}.${this.quoteIdentifier(row.TABLE_NAME)}`)
+	    this.SUSPENDED_CONSTRAINTS.push({...row, SCHEMA: schema})
+	  }
+	}
+  }
+
+  async restoreConstraints() {
+	const suspended = this.SUSPENDED_CONSTRAINTS || []
+	this.SUSPENDED_CONSTRAINTS = []
+	let failure = undefined
+	for (const row of suspended) {
+	  const tableName = `${this.quoteIdentifier(row.SCHEMA)}.${this.quoteIdentifier(row.TABLE_NAME)}`
+	  const objectName = this.quoteIdentifier(row.OBJECT_NAME)
+	  try {
+	    if (row.OBJECT_TYPE === 'TRIGGER') {
+	      await this.executeSQL(`enable trigger ${this.quoteIdentifier(row.SCHEMA)}.${objectName} on ${tableName}`)
+	      continue
+	    }
+	    if (row.OBJECT_TYPE === 'VECTOR INDEX') {
+	      await this.executeSQL(row.CREATE_STATEMENT)
+	      this.LOGGER.ddl([this.DATABASE_VENDOR,'RESTORE',row.TABLE_NAME,row.OBJECT_NAME],`Recreated vector index "${row.OBJECT_NAME}".`)
+	      continue
+	    }
+	    if (Number(row.IS_NOT_TRUSTED) === 0) {
+	      try {
+	        await this.executeSQL(`alter table ${tableName} with check check constraint ${objectName}`)
+	        continue
+	      } catch (e) {
+	        this.LOGGER.warning([this.DATABASE_VENDOR,'DDL',row.TABLE_NAME],`Constraint "${row.OBJECT_NAME}" was enabled without checking the existing rows, which do not satisfy it: ${e.message}`)
+	      }
+	    }
+	    await this.executeSQL(`alter table ${tableName} with nocheck check constraint ${objectName}`)
+	  } catch (e) {
+	    // Restore the remaining constraints and triggers before reporting the failure.
+	    this.LOGGER.handleException([this.DATABASE_VENDOR,'DDL',row.TABLE_NAME],e)
+	    failure = failure || e
+	  }
+	}
+	if (suspended.length > 0) {
+	  this.LOGGER.ddl([this.DATABASE_VENDOR],`Restored ${suspended.length} constraints and triggers.`)
+	}
+	if (failure) {
+	  throw failure
+	}
+  }
+
+  /*
+  **
+  ** Columns that cannot be inserted into tables that already exist in the target schema, e.g. tables created from the source DDL:
+  ** computed and rowversion columns are filled in by SQL Server. Also lists the tables with an identity column, and the columns that do not accept nulls,
+  ** which a bulk insert must declare as not nullable.
+  **
+  */
+
+  async getTargetTableRestrictions(schema) {
+    const results = await this.executeSQL(this.STATEMENT_LIBRARY_CLASS.SQL_TARGET_TABLE_RESTRICTIONS, { inputs: [{name: "SCHEMA", type: sql.NVarChar(128), value: schema}]})
+	return results.recordset.reduce((restrictions,row) => {
+	  restrictions[row.TABLE_NAME] = restrictions[row.TABLE_NAME] || { generatedColumns: [], notNullColumns: [], identity: false }
+	  if (Number(row.IS_GENERATED) === 1) {
+	    restrictions[row.TABLE_NAME].generatedColumns.push(row.COLUMN_NAME)
+	  }
+	  if (Number(row.IS_NULLABLE) === 0) {
+	    restrictions[row.TABLE_NAME].notNullColumns.push(row.COLUMN_NAME)
+	  }
+	  restrictions[row.TABLE_NAME].identity = restrictions[row.TABLE_NAME].identity || (Number(row.IS_IDENTITY) === 1)
+	  return restrictions
+	},{})
+  }
+
   async verifyDataLoad(request,tableSpec) {    
     const statement = `select ISJSON("${tableSpec.columnName}") "VALID_JSON" from "${tableSpec.tableName}"`;
     const results = await this.executeSQL(statement)  
@@ -1462,6 +1736,7 @@ class MsSQLDBI extends YadamuDBI {
 
   async processFile(hndl) {
     
+	await this.enablePreviewFeaturesForMetadata()
 	const typeMappings = await this.getVendorDataTypeMappings()
     
     const args = { 
@@ -1522,7 +1797,28 @@ class MsSQLDBI extends YadamuDBI {
   */
 
   async getDDLOperations() {
-    return undefined
+	// SQL Server 2017 or later exports the schema's own DDL. Older versions return undefined, and the DDL is generated from the metadata.
+	return (this.DATABASE_VERSION >= 14) ? await this.generateDDL(this.CURRENT_SCHEMA) : undefined
+  }
+
+  async generateDDL(schema,database,aliases = []) {
+
+	// With a database, the DDL is generated in that database, e.g. the target database of a compare operation.
+	const ddlStatements = StatementLibrary.getDDLStatements(this.DATABASE_VERSION)
+	const statement = database ? `exec [${database.replaceAll(']',']]')}].sys.sp_executesql @STATEMENT, N'@SCHEMA sysname', @SCHEMA` : ddlStatements
+	const inputs = [{name: "SCHEMA", type: sql.NVarChar(128), value: schema}]
+	if (database) {
+	  inputs.push({name: "STATEMENT", type: sql.NVarChar(sql.MAX), value: ddlStatements})
+	}
+	const results = await this.executeSQL(statement,{inputs: inputs})
+
+	// Module bodies, defaults, computed columns and check constraints keep the name of the schema they were created in. Replace the schema's own name, whether bracketed, quoted or bare, when it qualifies an object name.
+	// A compare also replaces the names in aliases: references in the source to the target's schema become references to the target's own schema when the DDL is replayed.
+	const schemaReference = new RegExp([schema,...aliases].map((name) => {
+	  const schemaName = name.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')
+	  return `(?<![\\w.\\]"@#$])(\\[${schemaName}\\]|"${schemaName}"|${schemaName})(?=\\s*\\.)`
+	}).join('|'),'gi')
+	return results.recordset.map((row) => { return row.ddl }).filter((ddl) => { return ddl }).map((ddl) => { return ddl.trim().replace(schemaReference,'[%%SCHEMA%%]') })
   }
    
   generateMetadata(schemaInformation) {    
@@ -1544,6 +1840,17 @@ class MsSQLDBI extends YadamuDBI {
     return results.recordsets[0]
   }
   
+  generateSQLQuery(tableMetadata) {
+    // A vector column is read through a table variable of basis vectors, declared in the same batch (see MsSQLStatementLibrary.vectorBasis()).
+    const queryInfo = super.generateSQLQuery(tableMetadata)
+    const vectorBasis = StatementLibrary.vectorBasis(queryInfo.SQL_STATEMENT)
+    if (vectorBasis.length > 0) {
+      queryInfo.SQL_STATEMENT = `set nocount on; ${vectorBasis} ${queryInfo.SQL_STATEMENT}`
+    }
+    return queryInfo
+  }
+
+
   async _getInputStream(queryInfo) {
 
     // if the previous pipleline operation failed, there will be a pending request that needs to cleared otherwise the close pool will hang

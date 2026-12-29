@@ -65,6 +65,9 @@ $END
   function SERIALIZE_DSINTERVAL_ISO8601(P_INTERVAL INTERVAL DAY TO SECOND) return VARCHAR2;
   function SERIALIZE_YMINTERVAL_ISO8601(P_INTERVAL INTERVAL YEAR TO MONTH) return VARCHAR2;
   function DESERIALIZE_ISO8601_DSINTERVAL(P_INTERVAL VARCHAR2) return VARCHAR2;
+$IF DBMS_DB_VERSION.VERSION >= 23 $THEN
+  function DESERIALIZE_VECTOR(P_VECTOR CLOB) return CLOB;
+$END
 
 end;
 /
@@ -650,6 +653,36 @@ begin
   end loop;
   return V_BLOB;
 end;
+--
+$IF DBMS_DB_VERSION.VERSION >= 23 $THEN
+--
+function DESERIALIZE_VECTOR(P_VECTOR CLOB)
+return CLOB
+/*
+**
+** Convert the JSON form of a vector into the text TO_VECTOR accepts. A dense vector is an array of numbers, which TO_VECTOR accepts as is.
+** A sparse vector is {"dimensions":n,"indices":[...],"values":[...]} with 1 based indices, which becomes [n,[0 based indices],[values]].
+**
+*/
+is
+  V_RESULT CLOB;
+begin
+  -- A JSON_TABLE column extracted FORMAT JSON returns a JSON null as the text null.
+  if (P_VECTOR is NULL) or ((DBMS_LOB.GETLENGTH(P_VECTOR) = 4) and (DBMS_LOB.SUBSTR(P_VECTOR,4,1) = 'null')) then
+    return NULL;
+  end if;
+  if not JSON_EXISTS(P_VECTOR,'$.dimensions') then
+    return P_VECTOR;
+  end if;
+  select '[' || JSON_VALUE(P_VECTOR,'$.dimensions') || ','
+      || nvl((select JSON_ARRAYAGG("INDEX" - 1 ORDER BY "POSITION" RETURNING CLOB) from JSON_TABLE(P_VECTOR,'$.indices[*]' COLUMNS ("POSITION" FOR ORDINALITY, "INDEX" NUMBER PATH '$'))),to_clob('[]'))
+      || ',' || JSON_QUERY(P_VECTOR,'$.values' RETURNING CLOB) || ']'
+    into V_RESULT
+    from DUAL;
+  return V_RESULT;
+end;
+--
+$END
 --
 function extendTypeList(P_TYPE_LIST IN OUT NOCOPY TYPE_LIST_TABLE, P_OWNER VARCHAR2, P_TYPE_NAME VARCHAR2)
 return VARCHAR2

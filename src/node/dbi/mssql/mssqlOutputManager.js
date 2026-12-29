@@ -24,7 +24,7 @@ class MsSQLOutputManager extends YadamuOutputManager {
   createBatch() {
 	 
 	if (this.tableInfo.insertMode === "BCP") {
-	  return this.dbi.createBulkOperation(this.dbi.DATABASE_NAME, this.tableInfo.tableName, this.tableInfo.columnNames, this.tableInfo.dataTypeDefinitions) 
+	  return this.dbi.createBulkOperation(this.dbi.DATABASE_NAME, this.tableInfo.tableName, this.tableInfo.columnNames, this.tableInfo.dataTypeDefinitions, this.tableInfo.notNullColumns)
 	}
 	else {
       return new sql.Table()
@@ -48,6 +48,12 @@ class MsSQLOutputManager extends YadamuOutputManager {
         case this.dbi.DATA_TYPES.JSON_TYPE.toLowerCase():
 		  return (col,idx) => {
             return typeof col === "object" ? JSON.stringify(col) : col
+		  }
+          break;
+        case this.dbi.DATA_TYPES.MSSQL_VECTOR_TYPE:
+		  // A vector is written as the text of a JSON array. JavaScript prints each value with enough digits to identify it, so a float32 or float16 value is loaded exactly.
+		  return (col,idx) => {
+            return typeof col === "object" ? JSON.stringify(Array.isArray(col) ? col : Array.from(col)) : col
 		  }
           break;
 		case this.dbi.DATA_TYPES.GEOGRAPHY_TYPE:
@@ -146,7 +152,11 @@ class MsSQLOutputManager extends YadamuOutputManager {
 	// Avoid uneccesary data copy at all cost as this code is executed for every column in every row.
 	
 	try {
-      this.rowTransformation(row)	
+	  if (this.tableInfo.includeColumn) {
+		// SQL Server fills in the target table's computed and rowversion columns, so the source's values for them are not written.
+		row = row.filter((value,idx) => { return this.tableInfo.includeColumn[idx] })
+	  }
+      this.rowTransformation(row)
       this.batch.rows.add.apply(this.batch.rows,row);
  
   	  this.PIPELINE_STATE.cached++;

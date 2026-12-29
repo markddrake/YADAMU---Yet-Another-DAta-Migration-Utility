@@ -18,6 +18,15 @@ sqlcmd -U$DB_USER -P$DB_PWD -S$DB_HOST -dmaster -I -C -e -i sql/YADAMU_COMPARE.s
 cat log/YADAMU_COMPARE.log
 # Install Northwind
 sqlcmd -U$DB_USER -P$DB_PWD -S$DB_HOST -dmaster -I -C -e -i testdata/Northwind/instnwnd.sql > log/instnwnd.log 2>&1
+# Install the DDL replay test schema: database YADAMU_DDL, schema t_msddl (SQL Server 2017 or later)
+sqlcmd -U$DB_USER -P$DB_PWD -S$DB_HOST -dmaster -I -C -e -i testdata/ddlTesting.sql > log/ddlTesting.log 2>&1
+# Install the vector test schema: database YADAMU_VECTOR, schema t_msvector (SQL Server 2025 or later). Older versions skip it here: the script's own
+# version check stops it from running, but sqlcmd still reports the new vector syntax as errors.
+if [ "${MSSQL_VERSION:-0}" -ge 2025 ] 2>/dev/null; then
+  sqlcmd -U$DB_USER -P$DB_PWD -S$DB_HOST -dmaster -I -C -e -i testdata/vectorTesting.sql > log/vectorTesting.log 2>&1
+else
+  echo "YADAMU_VECTOR requires SQL Server 2025 or later. Skipped on SQL Server $MSSQL_VERSION." > log/vectorTesting.log
+fi
 # Restore a sample database with setup/<name>.sql, then check that it is ONLINE.
 # SQL Server occasionally fails to recover a restore (Msg 3414 on WorldWideImportersDW's In-Memory OLTP filegroup, 2022-latest, 2026-10-08) and a
 # second attempt succeeds. Each script drops the database first, so it can simply be rerun. The second attempt is logged to log/<name>.retry.log.

@@ -12,6 +12,7 @@ class OracleStatementLibrary {
   static get SQL_CREATE_SAVE_POINT()          { return _SQL_CREATE_SAVE_POINT }  
   static get SQL_RESTORE_SAVE_POINT()         { return _SQL_RESTORE_SAVE_POINT }
   static get SQL_IMPORT_JSON()                { return _SQL_IMPORT_JSON }
+  static get SQL_VECTOR_COLUMNS()             { return _SQL_VECTOR_COLUMNS }
 
   static get SQL_SET_CURRENT_SCHEMA()         { return _SQL_SET_CURRENT_SCHEMA }
   static get SQL_DISABLE_CONSTRAINTS()        { return _SQL_DISABLE_CONSTRAINTS }
@@ -83,6 +84,10 @@ const _SQL_GET_DLL_STATEMENTS   = `declare
      join ALL_ALL_TABLES aat
        on aic.TABLE_NAME = aat.TABLE_NAME and aic.TABLE_OWNER = aat.OWNER
     where aic.TABLE_OWNER = C_SCHEMA
+    $IF DBMS_DB_VERSION.VERSION >= 23 $THEN
+    -- The tables that hold a vector index (VECTOR$<index>$<n>_<n>_<n>$...) are created with the index.
+      and not REGEXP_LIKE(aic.TABLE_NAME,'^VECTOR\\$.+\\$[0-9]+_[0-9]+_[0-9]+\\$')
+    $END
     group by aic.TABLE_NAME, aic.INDEX_NAME;
 
   CURSOR heirachicalTableList(C_SCHEMA VARCHAR2)
@@ -226,6 +231,9 @@ begin
   :V2 :=  V_RESULT.to_CLOB();
   
 end;`;
+
+// The vector columns of the tables in a schema, e.g. tables created from the source DDL. VECTOR_INFO is VECTOR(dimensions,format,storage). 23ai and later.
+const _SQL_VECTOR_COLUMNS = `select TABLE_NAME, COLUMN_NAME, VECTOR_INFO from ALL_TAB_COLUMNS where OWNER = :1 and DATA_TYPE = 'VECTOR'`
 
 const _SQL_SCHEMA_INFORMATION = `select * from table(YADAMU_EXPORT.GET_SCHEMA_METADATA(:P_OWNER_LIST,:P_OPTIONS))`;
 

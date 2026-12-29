@@ -17,6 +17,10 @@ mariadb   -u$DB_USER -p$DB_PWD -D$DB_DBNAME -v -f < setup/configure.sql         
 mariadb   -u$DB_USER -p$DB_PWD -Dsakila     -v -f < testdata/sakila/sakila-schema.sql >> log/configure.log 2>&1
 mariadb   -u$DB_USER -p$DB_PWD -Dsakila     -v -f < testdata/sakila/sakila-data.sql   >> log/configure.log 2>&1
 mariadb   -u$DB_USER -p$DB_PWD -Djtest      -v -f <  testdata/jtest.audit.sql         >> log/configure.log 2>&1
+# Install the DDL replay test schema t_mrddl (MariaDB 10.8 or later)
+mariadb   -u$DB_USER -p$DB_PWD              -v -f <  testdata/ddlTesting.sql          >> log/configure.log 2>&1
+# Install the vector test schema t_mrvector (MariaDB 11.7 or later; the script installs nothing on older versions)
+mariadb   -u$DB_USER -p$DB_PWD              -v -f <  testdata/vectorTesting.sql       >> log/configure.log 2>&1
 mysqlsh   -u$DB_USER -p$DB_PWD -D$DB_DBNAME --js --interactive --file=setup/YADAMU_INSTALL.js  > log/install.log 2>&1
 cat log/install.log
 mariadb   -u$DB_USER -p$DB_PWD -D$DB_DBNAME -v -f < sql/YADAMU_COMPARE.sql > log/YADAMU_COMPARE.log  2>&1

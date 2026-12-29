@@ -253,6 +253,16 @@ as
 				   json_array()
                  when atc.DATA_TYPE in ('UROWID', 'RAW') or  atc.DATA_TYPE LIKE 'INTERVAL%' then
                    json_array(DATA_LENGTH)
+                 $IF DBMS_DB_VERSION.VERSION >= 23 $THEN
+                 when atc.DATA_TYPE = 'VECTOR' then
+                   -- VECTOR_INFO is VECTOR(dimensions,format,storage), e.g. VECTOR(1536,FLOAT32,DENSE). A flexible dimension or format (*) is null.
+                   json_array(
+                     case when regexp_substr(atc.VECTOR_INFO,'[^(,)]+',1,2) = '*' then NULL else to_number(regexp_substr(atc.VECTOR_INFO,'[^(,)]+',1,2)) end
+                    ,case when regexp_substr(atc.VECTOR_INFO,'[^(,)]+',1,3) = '*' then NULL else regexp_substr(atc.VECTOR_INFO,'[^(,)]+',1,3) end
+                    ,regexp_substr(atc.VECTOR_INFO,'[^(,)]+',1,4)
+                     NULL ON NULL
+                   )
+                 $END
                  when atc.DATA_TYPE = 'NUMBER' then
                    case 
                      when DATA_SCALE is NOT NULL and DATA_SCALE <> 0 then
@@ -335,6 +345,11 @@ as
                order by INTERNAL_COLUMN_ID) EXPORT_SELECT_LIST			   
         ,json_arrayagg(
                case
+                 $IF DBMS_DB_VERSION.VERSION >= 23 $THEN
+                 when (atc.DATA_TYPE = 'VECTOR') and (atc.VECTOR_INFO like '%,SPARSE)') then
+                   -- The driver cannot fetch a sparse vector with no non-zero values (ORA-21560). Fetch sparse vectors as text: [dimensions,[indices],[values]].
+                   'FROM_VECTOR("' || atc.COLUMN_NAME || '" RETURNING CLOB) "' || atc.COLUMN_NAME || '"'
+                 $END
                  when atc.DATA_TYPE in ('BINARY_FLOAT') then
                    'TO_CHAR(CAST("' || atc.COLUMN_NAME || '" as BINARY_DOUBLE))'
                  when atc.DATA_TYPE in ('BINARY_DOUBLE') then
@@ -424,6 +439,10 @@ as
      and aat.EXTERNAL = 'NO'
      and aat.NESTED = 'NO'
      and aat.SECONDARY = 'N'
+     $IF DBMS_DB_VERSION.VERSION >= 23 $THEN
+     -- The tables that hold a vector index (VECTOR$<index>$<n>_<n>_<n>$...) are maintained by the index, and are not flagged as SECONDARY.
+     and not REGEXP_LIKE(aat.TABLE_NAME,'^VECTOR\$.+\$[0-9]+_[0-9]+_[0-9]+\$')
+     $END
      and (aat.IOT_TYPE is NULL or aat.IOT_TYPE = 'IOT')
      and (
            ((TABLE_TYPE is NULL) and (HIDDEN_COLUMN = 'NO'))

@@ -101,4 +101,5 @@ EOF
 source installOnlineMedia.sh
 sqlplus system/oracle@localhost:1521/$ORACLE_PDB @$STAGE/sql/COMPILE_ALL.sql $STAGE/log
 sqlplus system/oracle@localhost:1521/$ORACLE_PDB @$STAGE/sql/YADAMU_COMPARE.sql $STAGE/log OFF
- 
+ # Install the vector test schema T_ORAVECTOR (23ai and later; the script exits on older versions)
+sqlplus system/oracle@localhost:1521/$ORACLE_PDB @$STAGE/testdata/vectorTesting.sql > $STAGE/log/vectorTesting.log 2>&1

@@ -90,27 +90,41 @@ declare
   V_INSERT_COUNT PLS_INTEGER := 0;
   V_REJECT_COUNT PLS_INTEGER := 0;
   V_REJECT_LIMIT PLS_INTEGER := 0;
+  V_READ_COUNT   PLS_INTEGER := 0;
+  V_ROW_COUNT    PLS_INTEGER := 0;
+  V_ERRORS       VARCHAR2(32767);
   cursor fetchData is select ${externalColumnNames.join(",")} from ${externalTableName};
 begin
   V_REJECT_LIMIT := :1;
   for r in fetchData loop
   	exit when (V_REJECT_COUNT > V_REJECT_LIMIT);
+    V_READ_COUNT := V_READ_COUNT + 1;
     begin
       insert /*+ APPEND */ into "${targetSchema}"."${tableName}" (${externalColumnNames.join(",")})
       values (${externalInsertOperations.join(",")});
 	  V_INSERT_COUNT := V_INSERT_COUNT + 1;
     exception
-      when others then 
-	    V_REJECT_COUNT := V_REJECT_COUNT + 1;		
+      when others then
+	    V_REJECT_COUNT := V_REJECT_COUNT + 1;
+	    -- Keep the first rejected rows' errors, so the caller can report them.
+	    if (V_REJECT_COUNT <= 10) then
+	      V_ERRORS := substr(V_ERRORS || 'Row ' || V_READ_COUNT || ': ' || replace(SQLERRM,chr(10),' ') || chr(10),1,32000);
+	    end if;
     end;
   end loop;
+  -- When the reject limit stopped the load, count the rows that were never attempted.
+  V_ROW_COUNT := V_READ_COUNT;
+  if (V_REJECT_COUNT > V_REJECT_LIMIT) then
+    select count(*) into V_ROW_COUNT from ${externalTableName};
+  end if;
   ${this.generateCopyResult()}
+  :3 := V_ERRORS;
 end;
 `
 	   
   }
   generateCopyResult() {
-	 return `:2 := YADAMU_UTILITIES.JSON_OBJECT_CLOB(YADAMU_UTILITIES.KVP_TABLE(YADAMU_UTILITIES.KVN('rowsAffected',V_INSERT_COUNT),YADAMU_UTILITIES.KVN('rowsRejected',V_REJECT_COUNT)));`
+	 return `:2 := YADAMU_UTILITIES.JSON_OBJECT_CLOB(YADAMU_UTILITIES.KVP_TABLE(YADAMU_UTILITIES.KVN('rowsAffected',V_INSERT_COUNT),YADAMU_UTILITIES.KVN('rowsRejected',V_REJECT_COUNT),YADAMU_UTILITIES.KVN('rowsRead',V_READ_COUNT),YADAMU_UTILITIES.KVN('rowCount',V_ROW_COUNT)));`
   }
 
 

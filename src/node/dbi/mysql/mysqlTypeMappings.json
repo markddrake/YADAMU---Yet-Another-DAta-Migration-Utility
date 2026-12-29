@@ -53,6 +53,7 @@
                                                                                                                                                                                                                               
   , "MYSQL_SET_TYPE"                                       : "set"                                              
   , "MYSQL_ENUM_TYPE"                                      : "enum"                                             
+  , "MYSQL_VECTOR_TYPE"                                    : "vector"
   
   , "PGSQL_IDENTIFIER_TYPE"                                : "int unsigned"
   , "UNBOUNDED_NUMERIC_TYPE"                               : "decimal(65,30)"

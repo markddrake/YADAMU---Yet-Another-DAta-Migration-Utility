@@ -20,4 +20,7 @@ RUN . /etc/os-release \
  && ln -s /opt/mssql-tools/bin/sqlcmd \
  &&  mkdir -p mnt/cmdLine \	
  &&  ln -sfn mnt/cmdLine 
+# The MariaDB client (11.4 and later) verifies the server's certificate by default, and so cannot connect to a MySQL server that has its
+# self-signed certificate. The connection is still encrypted.
+RUN printf '[client-mariadb]\nssl-verify-server-cert=off\n' > /etc/mysql/mariadb.conf.d/99-yadamu.cnf
 COPY qa/cmdLine qa/cmdLine

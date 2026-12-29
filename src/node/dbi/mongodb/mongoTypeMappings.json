@@ -22,7 +22,8 @@
   ,  "MONGO_UNDEFINED_TYPE"                                 :  "undefined"                            
   ,  "MONGO_DBPOINTER_TYPE"                                 :  "dbPointer"                            
   ,  "MONGO_FUNCTION_TYPE"                                  :  "function"                             
-  ,  "MONGO_SYMBOL_TYPE"                                    :  "symbol"                               
+  ,  "MONGO_SYMBOL_TYPE"                                    :  "symbol"
+  ,  "MONGO_VECTOR_TYPE"                                    :  "vector"                               
 
   ,  "PGSQL_IDENTIFIER_TYPE"                                :  "long"
 

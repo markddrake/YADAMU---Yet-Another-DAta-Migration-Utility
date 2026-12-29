@@ -40,6 +40,7 @@
   , "ORACLE_BFILE_TYPE"                                    : "BFILE"                                                           
   , "ORACLE_ANYDATA_TYPE"                                  : "ANYDATA"                                                         
   , "ORACLE_OBJECT_TYPE"                                   : "\"%SCHEMA%\".\"%OBJECT_TYPE%\""  
+  , "ORACLE_VECTOR_TYPE"                                   : "VECTOR"
   
   , "PGSQL_IDENTIFIER_TYPE"                                : "NUMBER(10,0)"
   , "UNBOUNDED_NUMERIC_TYPE"                               : "NUMBER"

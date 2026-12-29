@@ -1,0 +1,64 @@
+{
+  "operation"                : "dbRoundTrip"
+, "connections"              : "connections.json"
+, "tasks"                    : "tasks.json"
+, "recreateSchema"           : true
+, "createDirectory"          : true
+, "tests"                    : [{
+    "source"                 : "mysql#1"
+  , "target"                 : "mysql#1"
+  , "tasks"                  : [
+      "mysqlDDL"
+    ]
+  },{
+    "operation"              : "export"
+  , "source"                 : "mysql#1"
+  , "target"                 : "file-staging"
+  , "parameters"             : {
+	  "MODE"                 : "DDL_AND_DATA"
+    , "DIRECTORY"            : "%operation%/json/%vendor%"
+    }
+  , "tasks"                  : [
+      "mysqlDDL"
+	]
+  },{
+    "operation"              : "fileRoundtrip"
+  , "source"                 : "file-staging"
+  , "targets"                : [
+      "mysql#1"
+    ]
+  , "parameters"             : {
+      "MODE"                 : "DDL_AND_DATA"
+    , "SOURCE_DIRECTORY"     : "export/json/%location%"
+    , "TARGET_DIRECTORY"     : "%operation%/json/%connection%/%location%"
+    }
+  , "tasks"                  : [
+      "mysqlDDL"
+    ]
+  },{
+    "operation"              : "export"
+  , "source"                 : "mysql#1"
+  , "target"                 : "file-staging"
+  , "parameters"             : {
+      "MODE"                 : "DDL_ONLY"
+    , "DIRECTORY"            : "%operation%/ddl/%vendor%"
+    }
+  , "tasks"                  : [
+      "mysqlDDL"
+    ]
+  },{
+    "operation"              : "fileRoundtrip"
+  , "source"                 : "file-staging"
+  , "targets"                : [
+      "mysql#1"
+    ]
+  , "parameters"             : {
+      "MODE"                 : "DDL_ONLY"
+    , "SOURCE_DIRECTORY"     : "export/ddl/%location%"
+    , "TARGET_DIRECTORY"     : "%operation%/ddl/%connection%/%location%"
+    }
+  , "tasks"                  : [
+      "mysqlDDL"
+    ]
+  }]
+}

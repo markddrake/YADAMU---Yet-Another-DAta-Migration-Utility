@@ -6,4 +6,6 @@
 
 [Installing and running the Docker Image](createDockerContainer.md)
 
-[Installing YADAMU Database support packages](databaseInstall.md)
+[Parallel copies and worker threads](parallelOperations.md)
+
+[Installing YADAMU Database support packages](databaseSupportPackage.md)

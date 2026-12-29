@@ -1,0 +1,30 @@
+{
+  "operation"                : "dbRoundTrip"
+, "connections"              : "connections.json"
+, "tasks"                    : "tasks.json"
+, "recreateSchema"           : true
+, "stagingArea"              : "loader-staging"
+, "reloadStagingArea"        : false
+, "parameters"               : {
+    "REMOTE_STAGING_AREA"    : "/mnt/shared/stagingArea/loader/csv/%sourceConnection%"
+  , "DIRECTORY"              : "loader/csv/%sourceConnection%"
+  , "COMMIT_RATIO"           : 0
+  }
+, "tests"                    : [{
+    "operation"              : "copy"
+  , "source"                 : "mysql#1"
+  , "target"                 : "loader-staging"
+  , "parameters"             : {
+      "OUTPUT_FORMAT"        : "CSV"
+    }
+  , "tasks"                  : [
+      "mysqlVector"
+    ]
+  },{
+    "source"                 : "mysql#1"
+  , "target"                 : "mysql#1"
+  , "tasks"                  : [
+      "mysqlVector"
+    ]
+  }]
+}

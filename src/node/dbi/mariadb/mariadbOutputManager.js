@@ -28,7 +28,42 @@ class MariadbOutputManger extends YadamuOutputManger {
 
       const dataTypeDefinition = YadamuDataTypes.decomposeDataType(dataType);
 
+      if (this.tableInfo.setColumn?.[idx]) {
+        // A set column in a table that already exists: the members arrive as an array, or as the text of a JSON array, e.g. from a database that stores the set as JSON.
+        return (col,idx) => {
+          if ((typeof col === 'string') && col.startsWith('[')) {
+            try {
+              col = JSON.parse(col)
+            } catch (e) {}
+          }
+          return Array.isArray(col) ? col.join(',') : col
+        }
+      }
+
       switch (dataTypeDefinition.type.toLowerCase()) {
+        case this.dbi.DATA_TYPES.MARIADB_VECTOR_TYPE: {
+          // A vector is written as MariaDB stores it, float32 values, little endian, which keeps every value exact. It arrives as an array of numbers, or as the
+          // text of a JSON array, e.g. from a database that stores vectors as JSON. MariaDB does not accept a vector whose sum of squares, added up in float32,
+          // is not finite, and without strict mode it stores such a vector, or one with the wrong number of values, as zeros, so the row is rejected instead.
+          const dimensions = this.tableInfo.vectorDimensions?.[idx]
+          return (col,idx) => {
+            const vector = (typeof col === 'string') ? JSON.parse(col) : col
+            if (!(Array.isArray(vector) || ArrayBuffer.isView(vector)) || Buffer.isBuffer(vector) || ((dimensions !== undefined) && (vector.length !== dimensions))) {
+              throw new RejectedColumnValue(this.tableInfo.columnNames[idx],col)
+            }
+            const buffer = Buffer.alloc(vector.length * 4)
+            let sumOfSquares = 0
+            for (let i = 0; i < vector.length; i++) {
+              const value = Math.fround(vector[i])
+              sumOfSquares = Math.fround(sumOfSquares + Math.fround(value * value))
+              buffer.writeFloatLE(value,i * 4)
+            }
+            if (!Number.isFinite(sumOfSquares)) {
+              throw new RejectedColumnValue(this.tableInfo.columnNames[idx],col)
+            }
+            return buffer
+          }
+        }
         case this.dbi.DATA_TYPES.JSON_TYPE:
 		case this.dbi.DATA_TYPES.MYSQL_ENUM_TYPE:
         case this.dbi.DATA_TYPES.MYSQL_SET_TYPE:
@@ -118,13 +153,26 @@ class MariadbOutputManger extends YadamuOutputManger {
 	
   }
   
+  checkColumnCount(row) {
+	if (this.tableInfo?.includeColumn && (row?.length === this.tableInfo.includeColumn.length)) {
+	  // The row has a value for every source column, including the generated columns that are not written.
+	  return
+	}
+	super.checkColumnCount(row)
+  }
+
   cacheRow(row) {
-            
-	// Use forEach not Map as transformations are not required for most columns. 
+
+	// Use forEach not Map as transformations are not required for most columns.
 	// Avoid uneccesary data copy at all cost as this code is executed for every column in every row.
-    	
+
 	try {
-	  
+
+	  if (this.tableInfo.includeColumn) {
+		// MariaDB fills in the target table's generated columns, so the source's values for them are not written.
+		row = row.filter((value,idx) => { return this.tableInfo.includeColumn[idx] })
+	  }
+
       this.rowTransformation(row)
 
      

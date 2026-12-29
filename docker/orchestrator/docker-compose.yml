@@ -41,6 +41,12 @@ services:
     container_name: yadamu-standard-orchestrator
     command: sh -c "/usr/local/bin/runStandardTests.sh && tail -f /dev/null"
 
+  # The DDL and vector suites, which a comprehensive run starts between standard and extended
+  advanced:
+    <<: *orchestrator-common
+    container_name: yadamu-advanced-orchestrator
+    command: sh -c "/usr/local/bin/runAdvancedTests.sh && tail -f /dev/null"
+
   extended:
     <<: *orchestrator-common
     container_name: yadamu-extended-orchestrator

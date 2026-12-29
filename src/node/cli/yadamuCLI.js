@@ -89,7 +89,7 @@ class YadamuCLI {
   }
 
   static get ENUMERATED_PARAMETERS() {
-    this._ENUMERATED_PARAMETERS = this._ENUMERATED_PARAMETERS || Object.freeze(['DDL_ONLY','DATA_ONLY','DDL_AND_DATA'])
+    this._ENUMERATED_PARAMETERS = this._ENUMERATED_PARAMETERS || Object.freeze(['DDL_ONLY','DATA_ONLY','DDL_AND_DATA','YADAMU_DDL'])
     return this._ENUMERATED_PARAMETERS
   }
 

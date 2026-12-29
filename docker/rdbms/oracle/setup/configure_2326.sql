@@ -15,3 +15,13 @@ select case when EDITION = 'FREE' then 'configure_2326_free' else 'configure_mem
 /
 @@&EDITION_SCRIPT
 --
+--
+-- HNSW vector indexes (INMEMORY NEIGHBOR GRAPH) are held in the vector pool, which is part of the SGA and is 0 by default. Enterprise Edition only:
+-- Free has no SGA to spare (see configure_2326_free.sql). The setting is static here; configure.sh restarts the database when the restartRequired marker exists.
+--
+column VECTOR_MEMORY_SCRIPT new_value VECTOR_MEMORY_SCRIPT
+select case when EDITION = 'FREE' then 'configure_none' else 'configure_vector_memory' end VECTOR_MEMORY_SCRIPT
+  from V$INSTANCE
+/
+@@&VECTOR_MEMORY_SCRIPT
+--

@@ -45,6 +45,7 @@
   , "MSSQL_ROWVERSION_TYPE"                                : "rowversion"                                                      
   , "MSSQL_HIERARCHY_ID_TYPE"                              : "hierarchyid"                                                     
   , "UUID_TYPE"                                            : "uniqueidentifier"      
+  , "MSSQL_VECTOR_TYPE"                                    : "vector"
 
   , "UNBOUNDED_NUMERIC_TYPE"                               : "numeric(38,19)"
   }

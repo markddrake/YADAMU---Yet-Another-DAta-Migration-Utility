@@ -1,0 +1,40 @@
+{
+  "operation"                : "dbRoundTrip"
+, "connections"              : "connections.json"
+, "tasks"                    : "tasks.json"
+, "recreateSchema"           : true
+, "createDirectory"          : true
+, "tests"                    : [{
+    "source"                 : "mongodb#1"
+  , "target"                 : "mongodb#1"
+  , "tasks"                  : [
+      "mongoVector"
+    ]
+  },{
+    "operation"              : "export"
+  , "source"                 : "mongodb#1"
+  , "target"                 : "file-staging"
+  , "parameters"             : {
+	  "MODE"                 : "DDL_AND_DATA"
+    , "DIRECTORY"            : "%operation%/json/%vendor%"
+    }
+  , "tasks"                  : [
+      "mongoVector"
+	]
+  },{
+    "operation"              : "fileRoundtrip"
+  , "source"                 : "file-staging"
+  , "targets"                : [
+      "mongodb#1"
+    , "postgres#1"
+    ]
+  , "parameters"             : {
+      "MODE"                 : "DDL_AND_DATA"
+    , "SOURCE_DIRECTORY"     : "export/json/%location%"
+    , "TARGET_DIRECTORY"     : "%operation%/json/%connection%/%location%"
+    }
+  , "tasks"                  : [
+      "mongoVector"
+    ]
+  }]
+}

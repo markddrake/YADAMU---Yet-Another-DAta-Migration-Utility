@@ -227,7 +227,8 @@ class PostgresDBI extends YadamuDBI {
 	
     this.logConnectionProperties()
 	let sqlStartTime = performance.now()
-	this.pool = new Pool(this.CONNECTION_PROPERTIES)
+	// pg-pool's default (max 10, no connection timeout) makes in-process workers beyond the ninth wait for a connection, so PARALLEL above 8 runs only 9 at once.
+	this.pool = new Pool(this.getParallelPoolProperties('max',10))
     this.SQL_TRACE.traceTiming(sqlStartTime,performance.now())
 	
 	this.pool.on('error',(err, p) => {
@@ -452,16 +453,24 @@ class PostgresDBI extends YadamuDBI {
 	  // A reconnect can replace or clear this.connection while this method waits, so release the connection that was current when it started.
 	  const connection = this.connection
 	  let stack
-	  try {
-	    await this.endSnapshotTransaction()
-	  } catch (e) {
-	    // The connection is being released. A failed transaction is rolled back by the server.
+	  let destroy = this.RECONNECT_IN_PROGRESS === true
+	  if (this.SNAPSHOT_TRANSACTION_ACTIVE) {
+	    // End the snapshot transaction on this client only. Going through executeSQL() would reconnect a lost connection, and the new client would
+	    // never be released, so pool.end() would wait for it forever. If the commit fails the client is broken: destroy it. The server rolls back
+	    // the transaction of a lost connection.
+	    this.SNAPSHOT_TRANSACTION_ACTIVE = false
+	    try {
+	      this.SQL_TRACE.traceSQL(this.STATEMENT_LIBRARY_CLASS.SQL_END_CONSISTENT_EXPORT)
+	      await connection.query(this.STATEMENT_LIBRARY_CLASS.SQL_END_CONSISTENT_EXPORT)
+	    } catch (e) {
+	      destroy = true
+	    }
 	  }
       try {
      	stack = new Error().stack;
         // When reconnecting, destroy the client rather than returning it to the pool. pg-pool only discards a client it already knows is broken,
         // and reuses the most recently released idle client first, so a lost connection could be handed straight back to reconnect().
-        await connection.release(this.RECONNECT_IN_PROGRESS === true)
+        await connection.release(destroy)
         if (this.connection === connection) this.connection = undefined;
       } catch (e) {
         if (this.connection === connection) this.connection = undefined;

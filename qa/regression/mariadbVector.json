@@ -1,0 +1,45 @@
+{
+  "operation"                : "dbRoundTrip"
+, "connections"              : "connections.json"
+, "tasks"                    : "tasks.json"
+, "recreateSchema"           : true
+, "createDirectory"          : true
+, "tests"                    : [{
+    "source"                 : "mariadb#1"
+  , "target"                 : "mariadb#1"
+  , "tasks"                  : [
+      "mariadbVector"
+    ]
+  },{
+    "source"                 : "mariadb#1"
+  , "target"                 : "postgres#1"
+  , "tasks"                  : [
+      "mariadbVector"
+    ]
+  },{
+    "operation"              : "export"
+  , "source"                 : "mariadb#1"
+  , "target"                 : "file-staging"
+  , "parameters"             : {
+	  "MODE"                 : "DDL_AND_DATA"
+    , "DIRECTORY"            : "%operation%/json/%vendor%"
+    }
+  , "tasks"                  : [
+      "mariadbVector"
+	]
+  },{
+    "operation"              : "fileRoundtrip"
+  , "source"                 : "file-staging"
+  , "targets"                : [
+      "mariadb#1"
+    ]
+  , "parameters"             : {
+      "MODE"                 : "DDL_AND_DATA"
+    , "SOURCE_DIRECTORY"     : "export/json/%location%"
+    , "TARGET_DIRECTORY"     : "%operation%/json/%connection%/%location%"
+    }
+  , "tasks"                  : [
+      "mariadbVector"
+    ]
+  }]
+}

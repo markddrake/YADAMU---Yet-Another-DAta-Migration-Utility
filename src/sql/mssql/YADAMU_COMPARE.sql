@@ -502,7 +502,19 @@ begin
   declare @DOUBLE_PRECISION     INT           = JSON_VALUE(@RULES,'$.doublePrecision');
   declare @ORDRED_JSON          BIT           = case when JSON_VALUE(@RULES,'$.orderedJSON') = 'true' then 1 else 0 end;;
   declare @XML_RULE             NVARCHAR(128) = JSON_VALUE(@RULES,'$.xmlRule');
+  -- Columns left out of the compare, as a JSON array of "TABLE.COLUMN" names: e.g. computed and rowversion columns that both databases fill in (ignoreGeneratedColumns).
+  declare @IGNORE_COLUMNS       NVARCHAR(MAX) = JSON_QUERY(@RULES,'$.ignoreColumns');
    
+  -- SQL Server 2025 vector columns. The driver reads a vector exactly (see MsSQLStatementLibrary.vectorBasis()), so the compare reads each element the same way:
+  -- as the dot product with a basis vector, printed with 17 significant digits, from a table variable @YADAMU_VECTOR_<dimensions>_<base type> declared per table.
+  -- The text form of a vector has 8 significant digits, which does not identify every float32 value.
+  declare @VECTOR_BASIS nvarchar(max);
+  create table #YADAMU_VECTOR_COLUMNS (TABLE_NAME nvarchar(128) collate database_default, COLUMN_NAME nvarchar(128) collate database_default, DIMENSIONS int, BASE_TYPE nvarchar(16) collate database_default);
+  if (cast(SERVERPROPERTY('ProductMajorVersion') as int) >= 17) begin
+    set @SQL_STATEMENT = concat('insert into #YADAMU_VECTOR_COLUMNS select t.name, c.name, c.vector_dimensions, c.vector_base_type_desc from "',@SOURCE_DATABASE,'".sys.columns c join "',@SOURCE_DATABASE,'".sys.tables t on t.object_id = c.object_id join "',@SOURCE_DATABASE,'".sys.schemas s on s.schema_id = t.schema_id where s.name = @SCHEMA and c.vector_dimensions is not null');
+    exec sp_executesql @SQL_STATEMENT, N'@SCHEMA nvarchar(128)', @SOURCE_SCHEMA;
+  end;
+  
   -- SSQL Server shows the wrong tables as memory optimized. If you try to filter on sys.tables.isMemoryOptimized you get wrong results.... 
    
   declare FETCH_METADATA 
@@ -511,6 +523,8 @@ begin
         ,string_agg(case 
 	                  when cc."CONSTRAINT_NAME" is not NULL then 
 					     concat('master.dbo.sp_jsonOrder("',c.COLUMN_NAME,'") "',c.COLUMN_NAME,'"')
+                      when c.DATA_TYPE = 'vector' and v.DIMENSIONS is not null then
+                        concat('case when "',t.TABLE_NAME,'"."',c.COLUMN_NAME,'" is null then null else concat(''['',(select string_agg(d.x,'','') within group (order by d.i) from (select b.i, cast(convert(varchar(30),-VECTOR_DISTANCE(''dot'',"',t.TABLE_NAME,'"."',c.COLUMN_NAME,'",b.u),3) as varchar(max)) x from @YADAMU_VECTOR_',v.DIMENSIONS,'_',v.BASE_TYPE,' b) d),'']'') end "',c.COLUMN_NAME,'"')
                       when (c.DATA_TYPE in ('datetime2') and (c.DATETIME_PRECISION > @TIMESTAMP_PRECISION)) then
                        -- concat('cast("',c.COLUMN_NAME,'" as datetime2(',@TIMESTAMP_PRECISION,')) "',c.COLUMN_NAME,'"')
                         concat('convert(datetime2(',@TIMESTAMP_PRECISION,'),convert(varchar(',@TIMESTAMP_PRECISION+20,'),"',c.COLUMN_NAME,'"),126) "',c.COLUMN_NAME,'"')
@@ -560,6 +574,11 @@ begin
                       end
                    ,',') 
          within group (order by ordinal_position) "COLUMN_LIST"
+        ,(select string_agg(concat('declare @YADAMU_VECTOR_',vb.DIMENSIONS,'_',vb.BASE_TYPE,' table (i int primary key, u vector(',vb.DIMENSIONS,iif(vb.BASE_TYPE = 'float16',',float16',''),')); ',
+                                   'insert into @YADAMU_VECTOR_',vb.DIMENSIONS,'_',vb.BASE_TYPE,' select n.i, cast(concat(''['',replicate(cast(''0,'' as varchar(max)),n.i-1),''1'',replicate(cast('',0'' as varchar(max)),',vb.DIMENSIONS,'-n.i),'']'') as vector(',vb.DIMENSIONS,iif(vb.BASE_TYPE = 'float16',',float16',''),')) ',
+                                   'from (select top (',vb.DIMENSIONS,') row_number() over (order by (select null)) i from (values (0),(0),(0),(0),(0),(0),(0),(0),(0),(0)) a(x) cross join (values (0),(0),(0),(0),(0),(0),(0),(0),(0),(0)) b(x) ',
+                                   'cross join (values (0),(0),(0),(0),(0),(0),(0),(0),(0),(0)) c(x) cross join (values (0),(0),(0),(0),(0),(0),(0),(0),(0),(0)) d(x)) n; '),'')
+            from (select distinct DIMENSIONS, BASE_TYPE from #YADAMU_VECTOR_COLUMNS vc where vc.TABLE_NAME = t.TABLE_NAME) vb) "VECTOR_BASIS"
    from "INFORMATION_SCHEMA"."COLUMNS" c
         left join "INFORMATION_SCHEMA"."TABLES" t
                on t."TABLE_CATALOG" = c."TABLE_CATALOG"
@@ -577,8 +596,12 @@ begin
                     and ccu."TABLE_NAME" = c."TABLE_NAME"
                     and ccu."COLUMN_NAME" = c."COLUMN_NAME"
                     and UPPER("CHECK_CLAUSE") like '(ISJSON(%)>(0))'
+        left join #YADAMU_VECTOR_COLUMNS v
+               on v.TABLE_NAME = c.TABLE_NAME
+              and v.COLUMN_NAME = c.COLUMN_NAME
   where t."TABLE_TYPE" = 'BASE TABLE'
     and t."TABLE_SCHEMA" = @SOURCE_SCHEMA
+    and not exists (select 1 from openjson(@IGNORE_COLUMNS) i where i.value = concat(t."TABLE_NAME",'.',c."COLUMN_NAME"))
   group by t.TABLE_SCHEMA, t.TABLE_NAME
  
   set QUOTED_IDENTIFIER ON; 
@@ -608,7 +631,7 @@ begin
   set NOCOUNT ON;
 
   open FETCH_METADATA;
-  fetch FETCH_METADATA into @TABLE_NAME, @COLUMN_LIST
+  fetch FETCH_METADATA into @TABLE_NAME, @COLUMN_LIST, @VECTOR_BASIS
   while @@FETCH_STATUS = 0 
   begin    
     begin try 
@@ -624,7 +647,8 @@ begin
 	  
       exec sp_executesql @SQL_STATEMENT,N'@TARGET_COUNT bigint OUTPUT', @TARGET_COUNT OUTPUT
       
-      set @SQL_STATEMENT = concat('with ',
+      set @SQL_STATEMENT = concat('set nocount on; ',@VECTOR_BASIS,
+                                  'with ',
                                   'SOURCE_ROWS as (',
                                   '  select ',@COLUMN_LIST,' from "',@SOURCE_DATABASE,'"."',@SOURCE_SCHEMA,'"."',@TABLE_NAME,'"',
                                   '),',
@@ -652,13 +676,13 @@ begin
     	  truncate table #SOURCE_HASH_BUCKET;
 		  truncate table #TARGET_HASH_BUCKET;
         
-		  set @SQL_STATEMENT = concat('select HASHBYTES(''SHA2_256'',cast((select ',@COLUMN_LIST,' for JSON PATH, INCLUDE_NULL_VALUES,WITHOUT_ARRAY_WRAPPER ) as nvarchar(max))) HASH from "',@SOURCE_DATABASE,'"."',@SOURCE_SCHEMA,'"."',@TABLE_NAME,'"');
+		  set @SQL_STATEMENT = concat('set nocount on; ',@VECTOR_BASIS,'select HASHBYTES(''SHA2_256'',cast((select ',@COLUMN_LIST,' for JSON PATH, INCLUDE_NULL_VALUES,WITHOUT_ARRAY_WRAPPER ) as nvarchar(max))) HASH from "',@SOURCE_DATABASE,'"."',@SOURCE_SCHEMA,'"."',@TABLE_NAME,'"');
          -- select @SQL_STATEMENT
           
 		  insert into #SOURCE_HASH_BUCKET
           exec(@SQL_STATEMENT);
 
- 		  set @SQL_STATEMENT = concat('select HASHBYTES(''SHA2_256'',cast((select ',@COLUMN_LIST,' for JSON PATH, INCLUDE_NULL_VALUES,WITHOUT_ARRAY_WRAPPER ) as nvarchar(max))) HASH from "',@TARGET_DATABASE,'"."',@TARGET_SCHEMA,'"."',@TABLE_NAME,'"');
+ 		  set @SQL_STATEMENT = concat('set nocount on; ',@VECTOR_BASIS,'select HASHBYTES(''SHA2_256'',cast((select ',@COLUMN_LIST,' for JSON PATH, INCLUDE_NULL_VALUES,WITHOUT_ARRAY_WRAPPER ) as nvarchar(max))) HASH from "',@TARGET_DATABASE,'"."',@TARGET_SCHEMA,'"."',@TABLE_NAME,'"');
          -- select @SQL_STATEMENT
         
 		  insert into #TARGET_HASH_BUCKET
@@ -702,7 +726,7 @@ begin
 	-- DBCC FREESESSIONCACHE WITH NO_INFOMSGS
 	-- DBCC FREEPROCCACHE WITH NO_INFOMSGS
 	
-    fetch FETCH_METADATA into @TABLE_NAME, @COLUMN_LIST
+    fetch FETCH_METADATA into @TABLE_NAME, @COLUMN_LIST, @VECTOR_BASIS
   end
    
   close FETCH_METADATA;

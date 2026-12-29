@@ -202,7 +202,8 @@ class DBWriter extends Writable {
             this.dbi.skipDDLOperations()
           }
           else {
-            if ((obj.ddl.length > 0) && (this.dbi.isValidDDL())) { 
+            // With MODE=YADAMU_DDL (GENERATE_DDL) the source's DDL is not replayed, and the tables are created from the metadata, as they are when the source's DDL is not valid for the target.
+            if ((obj.ddl.length > 0) && (this.dbi.isValidDDL()) && !this.dbi.GENERATE_DDL) { 
               const startTime = performance.now()
               const results = await this.dbi.executeDDL(obj.ddl);
               if (results instanceof Error) {

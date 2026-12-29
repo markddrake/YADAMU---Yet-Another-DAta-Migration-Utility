@@ -251,7 +251,7 @@ class StreamSwitcher extends Transform {
 		  this.metadata = obj.metadata
 	  	  this.yadamu.REJECTION_MANAGER.setMetadata(this.metadata)
 	  	  this.yadamu.WARNING_MANAGER.setMetadata(this.metadata)
-		  if ((this.yadamu.MODE === 'DDL_ONLY') || (YadamuLibrary.isEmpty(this.metadata))) {
+		  if ((this.dbWriter.dbi.MODE === 'DDL_ONLY') || (YadamuLibrary.isEmpty(this.metadata))) {
   	  	    // DDL_ONLY operation or empty schema: Wait for DDL Complete.
 			// this.LOGGER.trace([this.constructor.name,'doTransform()',messageType],`Waiting on DLL Complete. [${this.dbWriter.dbi.ddlComplete}]`);
     		await this.dbWriter.dbi.ddlComplete

@@ -12,13 +12,18 @@ const {
   Decimal128,
   Long, 
   Int32, 
-  Double
+  Double,
+  Binary
 } = mongodb
 
 import YadamuLibrary            from '../../lib/yadamuLibrary.js'
 
 import YadamuDataTypes          from '../base/yadamuDataTypes.js'
 import YadamuOutputManager      from '../base/yadamuOutputManager.js'
+
+import {
+  RejectedColumnValue
+}                               from '../../core/yadamuException.js'
 
 class MongoOutputManager extends YadamuOutputManager {
 
@@ -114,6 +119,44 @@ class MongoOutputManager extends YadamuOutputManager {
           return (col,idx) => {
             return typeof col === 'string' && (col.length > 0) ? JSON.parse(col) : col
 	      }
+		case this.dbi.DATA_TYPES.MONGO_VECTOR_TYPE: {
+		  // A vector is written as a BinData subtype 9 value. It arrives as an array of numbers, or as its text: float32 or int8 values, or the bits (0 or 1) of a packed bit
+		  // vector, as the element type in the size constraint says, e.g. [1536,"FLOAT32"]. A value that the element type cannot hold rejects the row.
+		  const format = this.tableInfo.sizeConstraints[idx]?.[1] || 'FLOAT32'
+		  return (col,idx) => {
+		    if ((col instanceof Binary) && (col.sub_type === Binary.SUBTYPE_VECTOR)) {
+		      return col
+		    }
+		    let vector = col
+		    if (typeof col === 'string') {
+		      try {
+		        vector = JSON.parse(col)
+		      } catch (e) {
+		        throw new RejectedColumnValue(this.tableInfo.columnNames[idx],col)
+		      }
+		    }
+		    if (!Array.isArray(vector)) {
+		      throw new RejectedColumnValue(this.tableInfo.columnNames[idx],col)
+		    }
+		    switch (format) {
+		      case 'INT8':
+		        if (!vector.every((value) => { return Number.isInteger(value) && (value >= -128) && (value <= 127) })) {
+		          throw new RejectedColumnValue(this.tableInfo.columnNames[idx],col)
+		        }
+		        return Binary.fromInt8Array(Int8Array.from(vector))
+		      case 'BINARY':
+		        if (!vector.every((value) => { return (value === 0) || (value === 1) })) {
+		          throw new RejectedColumnValue(this.tableInfo.columnNames[idx],col)
+		        }
+		        return Binary.fromBits(vector)
+		      default:
+		        if (!vector.every((value) => { return (typeof value === 'number') && Number.isFinite(Math.fround(value)) })) {
+		          throw new RejectedColumnValue(this.tableInfo.columnNames[idx],col)
+		        }
+		        return Binary.fromFloat32Array(Float32Array.from(vector))
+		    }
+		  }
+		}
 		case this.dbi.DATA_TYPES.BINARY_TYPE:
 		  if ((this.tableInfo.columnNames[idx] === '_id') && (this.tableInfo.sizeConstraints[idx][0] === 12)) {
   	        return (col,idx) => {

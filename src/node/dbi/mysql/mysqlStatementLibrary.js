@@ -16,6 +16,16 @@ class MySQLStatementLibrary {
   static get SQL_GET_MAX_ALLOWED_PACKET()                     { return SQL_GET_MAX_ALLOWED_PACKET }
   static get SQL_SET_MAX_ALLOWED_PACKET()                     { return SQL_SET_MAX_ALLOWED_PACKET }
 
+  static get POST_DATA_MARKER()                               { return POST_DATA_MARKER }
+  static get DATA_MARKER()                                    { return DATA_MARKER }
+  static get SQL_MODE_MARKER()                                { return SQL_MODE_MARKER }
+  static get SQL_DDL_TABLES()                                 { return SQL_DDL_TABLES }
+  static get SQL_DDL_VIEWS()                                  { return SQL_DDL_VIEWS }
+  static get SQL_DDL_ROUTINES()                               { return SQL_DDL_ROUTINES }
+  static get SQL_DDL_TRIGGERS()                               { return SQL_DDL_TRIGGERS }
+  static get SQL_TARGET_TABLE_RESTRICTIONS()                  { return SQL_TARGET_TABLE_RESTRICTIONS }
+  static get SQL_TARGET_TABLE_RESTRICTIONS_57()               { return SQL_TARGET_TABLE_RESTRICTIONS_57 }
+
   static get SQL_MYSQL2_DOUBLE_ISSUE()                        { return SQL_MYSQL2_DOUBLE_ISSUE }
    
   get SCHEMA_INFORMATION_SELECT_CLAUSE() {
@@ -33,6 +43,9 @@ class MySQLStatementLibrary {
                                              end 
                                              order by ordinal_position separator ','),']')  "DATA_TYPE_ARRAY"
                     ,concat('[',group_concat(case 
+                                               when data_type = 'vector' then
+                                                 -- The size constraint of a vector is its dimension. CHARACTER_MAXIMUM_LENGTH is its size in bytes, 4 per float32 value.
+                                                 json_array(character_maximum_length div 4)
                                                when column_type = 'tinyint(1)' then
                                                  ${this.dbi.DATA_TYPES.storageOptions.TINYINT1_IS_BOOLEAN ? 'json_array()' : 'json_array(3)'}
                                                when column_type = 'bit(1)' then
@@ -135,3 +148,69 @@ const SQL_INFORMATION_SCHEMA_FROM_CLAUSE =
  const SQL_SET_MAX_ALLOWED_PACKET = `SET GLOBAL MAX_ALLOWED_PACKET=${MySQLConstants.MAX_ALLOWED_PACKET}`
     
  const SQL_MYSQL2_DOUBLE_ISSUE = `select ? as "DOUBLE_VALUE"`
+
+/*
+**
+** DDL replay. Statements marked POST_DATA (foreign keys and triggers) are applied after the data is loaded. DATA is not used by MySQL: the auto increment
+** value is part of the table's DDL. A routine or trigger is created with the sql_mode and collation_connection it was created with, which the SQL_MODE marker records.
+**
+** The queries below are run without ANSI_QUOTES, so that SHOW CREATE quotes identifiers with backquotes, and use no double quotes.
+**
+*/
+
+const POST_DATA_MARKER = '/* YADAMU:POST_DATA */ '
+const DATA_MARKER      = '/* YADAMU:DATA */ '
+const SQL_MODE_MARKER  = '/* YADAMU:SQL_MODE='
+
+const SQL_DDL_TABLES =
+`select TABLE_NAME
+   from information_schema.TABLES
+  where TABLE_SCHEMA = ?
+    and TABLE_TYPE = 'BASE TABLE'
+  order by TABLE_NAME`
+
+// A view that uses another view in the same schema is created after it.
+const SQL_DDL_VIEWS =
+`select v.TABLE_NAME, u.TABLE_NAME DEPENDS_ON
+   from information_schema.VIEWS v
+   left join information_schema.VIEW_TABLE_USAGE u
+     on u.VIEW_SCHEMA = v.TABLE_SCHEMA
+    and u.VIEW_NAME = v.TABLE_NAME
+    and u.TABLE_SCHEMA = v.TABLE_SCHEMA
+    and exists (select 1 from information_schema.VIEWS d where d.TABLE_SCHEMA = u.TABLE_SCHEMA and d.TABLE_NAME = u.TABLE_NAME)
+  where v.TABLE_SCHEMA = ?
+  order by v.TABLE_NAME`
+
+const SQL_DDL_ROUTINES =
+`select ROUTINE_TYPE, ROUTINE_NAME
+   from information_schema.ROUTINES
+  where ROUTINE_SCHEMA = ?
+  order by ROUTINE_TYPE, ROUTINE_NAME`
+
+// Triggers are created in the order in which they fire, which recreates their action order.
+const SQL_DDL_TRIGGERS =
+`select TRIGGER_NAME, EVENT_OBJECT_TABLE
+   from information_schema.TRIGGERS
+  where TRIGGER_SCHEMA = ?
+  order by EVENT_OBJECT_TABLE, ACTION_TIMING, EVENT_MANIPULATION, ACTION_ORDER`
+
+// For the tables in a schema: the generated columns, which cannot be inserted, the spatial columns that are restricted to a spatial reference system, and the set columns,
+// whose values are written as a comma separated list rather than as JSON.
+
+// VECTOR_DIMENSIONS: a vector's CHARACTER_MAXIMUM_LENGTH is its size in bytes, 4 per float32 value.
+
+const SQL_TARGET_TABLE_RESTRICTIONS =
+`select c.TABLE_NAME, c.COLUMN_NAME, case when c.EXTRA in ('VIRTUAL GENERATED','STORED GENERATED') then 1 else 0 end IS_GENERATED, g.SRS_ID, case when c.DATA_TYPE = 'set' then 1 else 0 end IS_SET, case when c.DATA_TYPE = 'vector' then c.CHARACTER_MAXIMUM_LENGTH div 4 end VECTOR_DIMENSIONS
+   from information_schema.COLUMNS c
+   left join information_schema.ST_GEOMETRY_COLUMNS g
+     on g.TABLE_SCHEMA = c.TABLE_SCHEMA
+    and g.TABLE_NAME = c.TABLE_NAME
+    and g.COLUMN_NAME = c.COLUMN_NAME
+  where c.TABLE_SCHEMA = ?
+    and (c.EXTRA in ('VIRTUAL GENERATED','STORED GENERATED') or g.SRS_ID is not null or c.DATA_TYPE in ('set','vector'))`
+
+const SQL_TARGET_TABLE_RESTRICTIONS_57 =
+`select c.TABLE_NAME, c.COLUMN_NAME, case when c.EXTRA in ('VIRTUAL GENERATED','STORED GENERATED') then 1 else 0 end IS_GENERATED, NULL SRS_ID, case when c.DATA_TYPE = 'set' then 1 else 0 end IS_SET, NULL VECTOR_DIMENSIONS
+   from information_schema.COLUMNS c
+  where c.TABLE_SCHEMA = ?
+    and (c.EXTRA in ('VIRTUAL GENERATED','STORED GENERATED') or c.DATA_TYPE = 'set')`

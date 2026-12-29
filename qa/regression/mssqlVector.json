@@ -1,0 +1,60 @@
+{
+  "operation"                : "dbRoundTrip"
+, "connections"              : "connections.json"
+, "tasks"                    : "tasks.json"
+, "recreateSchema"           : true
+, "createDirectory"          : true
+, "tests"                    : [{
+    "source"                 : "mssql#1"
+  , "target"                 : "mssql#1"
+  , "tasks"                  : [
+      "mssqlVector"
+    ]
+  },{
+    "source"                 : "mssql#1"
+  , "target"                 : "postgres#1"
+  , "tasks"                  : [
+      "mssqlVector"
+    ]
+  },{
+    "operation"              : "export"
+  , "source"                 : "mssql#1"
+  , "target"                 : "file-staging"
+  , "parameters"             : {
+	  "MODE"                 : "DDL_AND_DATA"
+    , "DIRECTORY"            : "%operation%/json/%vendor%"
+    }
+  , "tasks"                  : [
+      "mssqlVector"
+	]
+  },{
+    "operation"              : "fileRoundtrip"
+  , "source"                 : "file-staging"
+  , "targets"                : [
+      "mssql#1"
+    ]
+  , "parameters"             : {
+      "MODE"                 : "DDL_AND_DATA"
+    , "SOURCE_DIRECTORY"     : "export/json/%location%"
+    , "TARGET_DIRECTORY"     : "%operation%/json/%connection%/%location%"
+    }
+  , "tasks"                  : [
+      "mssqlVector"
+    ]
+  },{
+    "operation"              : "fileRoundtrip"
+  , "source"                 : "file-staging"
+  , "targets"                : [
+      "mssql#1"
+    ]
+  , "parser"                 : "SQL"
+  , "parameters"             : {
+      "MODE"                 : "DDL_AND_DATA"
+    , "SOURCE_DIRECTORY"     : "export/json/%location%"
+    , "TARGET_DIRECTORY"     : "%operation%/upload/%connection%/%location%"
+    }
+  , "tasks"                  : [
+      "mssqlVector"
+    ]
+  }]
+}

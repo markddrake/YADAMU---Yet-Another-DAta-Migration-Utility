@@ -6,10 +6,9 @@
 	"recreateSchema": true,
 	"reloadStagingArea" : false,
 	"parameters": {
-		"REMOTE_STAGING_AREA"     : "/mnt/shared/stagingArea/loader/csv/WKT/%sourceConnection%",
-		"DIRECTORY"               : "loader/csv/WKT/%sourceConnection%",
-		"TIMESTAMP_PRECISION"     : 6,
-		"SPATIAL_FORMAT"          : "WKT"
+		"REMOTE_STAGING_AREA"     : "/mnt/shared/stagingArea/loader/csv/mssqlCopy/%sourceConnection%",
+		"DIRECTORY"               : "loader/csv/mssqlCopy/%sourceConnection%",
+		"TIMESTAMP_PRECISION"     : 7
 	},
 	"tests": [{
 			"source": "mssql#1",

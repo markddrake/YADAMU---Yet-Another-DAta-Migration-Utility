@@ -135,8 +135,9 @@ class YadamuConstants {
   }
   
   static get MODES() {
-    this._OUTPUT_FORMATS = this._OUTPUT_FORMATS || Object.freeze(["DDL_ONLY","DATA_ONLY","DDL_AND_DATA"])
-	return this._OUTPUT_FORMATS
+    // YADAMU_DDL: DDL_ONLY, with the target schema created from the DDL YADAMU generates from the metadata, also when the source's own DDL could be replayed.
+    this._MODES = this._MODES || Object.freeze(["DDL_ONLY","DATA_ONLY","DDL_AND_DATA","YADAMU_DDL"])
+	return this._MODES
   }
   
   static get MACROS() {

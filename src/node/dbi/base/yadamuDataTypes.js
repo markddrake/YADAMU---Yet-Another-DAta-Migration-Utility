@@ -638,6 +638,33 @@ class YadamuDataTypes {
   
   get PGSQL_VECTOR_TYPES()                  { return [this.PGSQL_VECTOR_TYPE, this.PGSQL_HALF_VECTOR_TYPE, this.PGSQL_SPARSE_VECTOR_TYPE] }
   
+  // Native vector types of other vendors. Each round trips natively to the same vendor, and is exported as JSON in the pgvector shape: dense as an
+  // array of numbers, sparse as {dimensions, indices, values} with 1 based indices, and BINARY as an array of packed uint8 values.
+  // Each vendor has its own constant, so that a vector does not map natively between vendors (e.g. MySQL and MariaDB).
+  
+  get ORACLE_VECTOR_TYPE()                  { return this.JSON_TYPE } // "VECTOR"
+  
+  set ORACLE_VECTOR_TYPE(v)                 { YadamuDataTypes.redefineProperty(this,'ORACLE_VECTOR_TYPE',v) }
+  
+  
+  get MSSQL_VECTOR_TYPE()                   { return this.JSON_TYPE } // "vector"
+  
+  set MSSQL_VECTOR_TYPE(v)                  { YadamuDataTypes.redefineProperty(this,'MSSQL_VECTOR_TYPE',v) }
+  
+  get MARIADB_VECTOR_TYPE()                 { return this.JSON_TYPE } // "vector"
+
+  set MARIADB_VECTOR_TYPE(v)                { YadamuDataTypes.redefineProperty(this,'MARIADB_VECTOR_TYPE',v) }
+
+  get MYSQL_VECTOR_TYPE()                   { return this.JSON_TYPE } // "vector"
+
+  set MYSQL_VECTOR_TYPE(v)                  { YadamuDataTypes.redefineProperty(this,'MYSQL_VECTOR_TYPE',v) }
+
+  get MONGO_VECTOR_TYPE()                   { return this.JSON_TYPE } // "vector": a BinData subtype 9 vector
+
+  set MONGO_VECTOR_TYPE(v)                  { YadamuDataTypes.redefineProperty(this,'MONGO_VECTOR_TYPE',v) }
+
+  get VECTOR_TYPES()                        { return [...this.PGSQL_VECTOR_TYPES, this.ORACLE_VECTOR_TYPE, this.MSSQL_VECTOR_TYPE, this.MARIADB_VECTOR_TYPE, this.MYSQL_VECTOR_TYPE, this.MONGO_VECTOR_TYPE] }
+  
   // MySQL Specific Types
   
   get MYSQL_SET_TYPE()                      { return this.JSON_TYPE }

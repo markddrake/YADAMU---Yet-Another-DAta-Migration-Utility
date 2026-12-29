@@ -3,6 +3,31 @@ export YADAMU_QA_HOME=$YADAMU_HOME/qa
 export YADAMU_SCRIPT_DIR=$(dirname "${BASH_SOURCE[0]}")
 export YADAMU_TEST_NAME=${YADAMU_TEST_NAME:-all}
 source qa/bin/createSharedFolders.sh mnt
+
+# The DDL and vector suites. They run as their own task, advanced, between standard and extended (the orchestrator's
+# advancedTests.sh); partitioning will join them there. Each suite stages its own data, so advanced needs only the
+# initialization task and the test schemas.
+run_ddl_suites() {
+    source $YADAMU_SCRIPT_DIR/runRegressionTest.sh postgresDDL
+    source $YADAMU_SCRIPT_DIR/runRegressionTest.sh mssqlDDL
+    source $YADAMU_SCRIPT_DIR/runRegressionTest.sh mysqlDDL
+    source $YADAMU_SCRIPT_DIR/runRegressionTest.sh mariadbDDL
+}
+
+run_vector_suites() {
+    source $YADAMU_SCRIPT_DIR/runRegressionTest.sh oracleVector
+    source $YADAMU_SCRIPT_DIR/runRegressionTest.sh oracleVectorCopy
+    source $YADAMU_SCRIPT_DIR/runRegressionTest.sh mssqlVector
+    source $YADAMU_SCRIPT_DIR/runRegressionTest.sh mssqlVectorCopy
+    source $YADAMU_SCRIPT_DIR/runRegressionTest.sh mariadbVector
+    source $YADAMU_SCRIPT_DIR/runRegressionTest.sh mariadbVectorCopy
+    source $YADAMU_SCRIPT_DIR/runRegressionTest.sh postgresVector
+    source $YADAMU_SCRIPT_DIR/runRegressionTest.sh postgresVectorCopy
+    source $YADAMU_SCRIPT_DIR/runRegressionTest.sh mysqlVector
+    source $YADAMU_SCRIPT_DIR/runRegressionTest.sh mysqlVectorCopy
+    source $YADAMU_SCRIPT_DIR/runRegressionTest.sh mongoVector
+}
+
 case $YADAMU_TEST_NAME  in
 
   initialization)
@@ -17,7 +42,6 @@ case $YADAMU_TEST_NAME  in
     source $YADAMU_SCRIPT_DIR/runRegressionTest.sh verticaShortRegression
 	source $YADAMU_SCRIPT_DIR/runRegressionTest.sh vertica10ShortRegression
 	source $YADAMU_SCRIPT_DIR/runRegressionTest.sh postgresDataTypes
-	source $YADAMU_SCRIPT_DIR/runRegressionTest.sh postgresDDL
     source $YADAMU_SCRIPT_DIR/runRegressionTest.sh verticaDataTypes
     source $YADAMU_SCRIPT_DIR/runRegressionTest.sh vertica10DataTypes
     source $YADAMU_SCRIPT_DIR/runRegressionTest.sh export
@@ -36,11 +60,25 @@ case $YADAMU_TEST_NAME  in
 	source $YADAMU_SCRIPT_DIR/runRegressionTest.sh postgresCopy
 	source $YADAMU_SCRIPT_DIR/runRegressionTest.sh mysqlCopy
 	source $YADAMU_SCRIPT_DIR/runRegressionTest.sh mariadbCopy
+	source $YADAMU_SCRIPT_DIR/runRegressionTest.sh mssqlCopy
 	source $YADAMU_SCRIPT_DIR/runRegressionTest.sh verticaCopy
 	source $YADAMU_SCRIPT_DIR/runRegressionTest.sh vertica10Copy
     source $YADAMU_SCRIPT_DIR/runRegressionTest.sh mssql2014ShortRegression
     source $YADAMU_SCRIPT_DIR/runRegressionTest.sh mssql2014DataTypes
     source $YADAMU_SCRIPT_DIR/runRegressionTest.sh mssql2014TestSuite
+  ;;
+
+  ddl)
+    run_ddl_suites
+  ;;
+
+  vector)
+    run_vector_suites
+  ;;
+
+  advanced)
+    run_ddl_suites
+    run_vector_suites
   ;;
 	
   shortRegression)
@@ -70,7 +108,6 @@ case $YADAMU_TEST_NAME  in
     source qa/bin/createOutputFolders.sh mnt
     source $YADAMU_SCRIPT_DIR/runRegressionTest.sh shortRegression
     source $YADAMU_SCRIPT_DIR/runRegressionTest.sh postgresDataTypes
-    source $YADAMU_SCRIPT_DIR/runRegressionTest.sh postgresDDL
     source $YADAMU_SCRIPT_DIR/runRegressionTest.sh export
     source $YADAMU_SCRIPT_DIR/runRegressionTest.sh import
     source $YADAMU_SCRIPT_DIR/runRegressionTest.sh fileRoundtrip
@@ -90,7 +127,6 @@ case $YADAMU_TEST_NAME  in
     source $YADAMU_SCRIPT_DIR/runRegressionTest.sh verticaShortRegression
 	source $YADAMU_SCRIPT_DIR/runRegressionTest.sh vertica10ShortRegression
 	source $YADAMU_SCRIPT_DIR/runRegressionTest.sh postgresDataTypes
-	source $YADAMU_SCRIPT_DIR/runRegressionTest.sh postgresDDL
     source $YADAMU_SCRIPT_DIR/runRegressionTest.sh verticaDataTypes
     source $YADAMU_SCRIPT_DIR/runRegressionTest.sh vertica10DataTypes
     source $YADAMU_SCRIPT_DIR/runRegressionTest.sh export
@@ -109,6 +145,7 @@ case $YADAMU_TEST_NAME  in
 	source $YADAMU_SCRIPT_DIR/runRegressionTest.sh postgresCopy
 	source $YADAMU_SCRIPT_DIR/runRegressionTest.sh mysqlCopy
 	source $YADAMU_SCRIPT_DIR/runRegressionTest.sh mariadbCopy
+	source $YADAMU_SCRIPT_DIR/runRegressionTest.sh mssqlCopy
 	source $YADAMU_SCRIPT_DIR/runRegressionTest.sh verticaCopy
 	source $YADAMU_SCRIPT_DIR/runRegressionTest.sh vertica10Copy
     source $YADAMU_SCRIPT_DIR/runRegressionTest.sh mssql2014ShortRegression
@@ -306,6 +343,7 @@ case $YADAMU_TEST_NAME  in
 	source $YADAMU_SCRIPT_DIR/runRegressionTest.sh postgresCopy
 	source $YADAMU_SCRIPT_DIR/runRegressionTest.sh mysqlCopy
 	source $YADAMU_SCRIPT_DIR/runRegressionTest.sh mariadbCopy
+	source $YADAMU_SCRIPT_DIR/runRegressionTest.sh mssqlCopy
 	source $YADAMU_SCRIPT_DIR/runRegressionTest.sh verticaCopy
 	source $YADAMU_SCRIPT_DIR/runRegressionTest.sh vertica10Copy
   ;;

@@ -70,6 +70,9 @@ put each file where the table says. Files marked "included" are already in the r
 | SQL Server | `instnwnd.sql` (Northwind) | `docker/rdbms/mssql/testdata/Northwind/` | [Microsoft sql-server-samples, northwind-pubs](https://github.com/microsoft/sql-server-samples/tree/master/samples/databases/northwind-pubs) |
 | MySQL, MariaDB | `sakila-schema.sql`, `sakila-data.sql` | `docker/rdbms/mysql/testdata/sakila/` and `docker/rdbms/mariadb/testdata/sakila/` | [MySQL sakila database](https://dev.mysql.com/doc/index-other.html) |
 | PostgreSQL | `dataTypeTesting.sql`, `ddlTesting.sql`, `vectorTesting.sql` | included | YADAMU |
+| MySQL, MariaDB, SQL Server | `ddlTesting.sql`, `vectorTesting.sql` | included | YADAMU |
+| Oracle | `vectorTesting.sql` | included | YADAMU |
+| MongoDB | `vectorTesting.js` | included | YADAMU |
 | Teradata | the `financial` dataset and `fin_install.btq` | `docker/rdbms/teradata/testdata/` | [1999 Czech financial dataset for Teradata](https://github.com/dnoeth/1999_Czech_financial_dataset_Teradata) |
 
 `<year>` is the SQL Server release (2022, 2025, and 2014 or 2012 if you run those suites). The
@@ -120,7 +123,8 @@ compose file takes the source from `YADAMU_SOURCE`; set that to your checkout.
    copies the source in at build time, so rebuild it after every change.
 3. `docker compose -f docker/orchestrator/docker-compose.yml up recreate-db` drops and recreates
    the stack, waits for the Oracle databases to be created, then loads the sample data.
-4. `... up standard` runs the standard suites; `... up extended` runs the extended ones. Each run
+4. `... up standard` runs the standard suites; `... up advanced` runs the DDL and vector suites;
+   `... up extended` runs the extended ones. `... up comprehensive` runs all three, in that order. Each run
    rebuilds the YADAMU test images from the orchestrator's copy of the source.
 5. The logs are in `/mount/log` on `YADAMU-SMB`. `docker exec YADAMU-SMB sh /mount/status.sh`
    prints one line per suite with its error, warning and failure counts.

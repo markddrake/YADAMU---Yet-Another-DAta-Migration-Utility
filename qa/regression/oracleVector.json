@@ -1,0 +1,60 @@
+{
+  "operation"                : "dbRoundTrip"
+, "connections"              : "connections.json"
+, "tasks"                    : "tasks.json"
+, "recreateSchema"           : true
+, "createDirectory"          : true
+, "tests"                    : [{
+    "source"                 : "oracle#1"
+  , "target"                 : "oracle#1"
+  , "tasks"                  : [
+      "oracleVector"
+    ]
+  },{
+    "source"                 : "oracle#1"
+  , "target"                 : "postgres#1"
+  , "tasks"                  : [
+      "oracleVector"
+    ]
+  },{
+    "operation"              : "export"
+  , "source"                 : "oracle#1"
+  , "target"                 : "file-staging"
+  , "parameters"             : {
+	  "MODE"                 : "DDL_AND_DATA"
+    , "DIRECTORY"            : "%operation%/json/%vendor%"
+    }
+  , "tasks"                  : [
+      "oracleVector"
+	]
+  },{
+    "operation"              : "fileRoundtrip"
+  , "source"                 : "file-staging"
+  , "targets"                : [
+      "oracle#1"
+    ]
+  , "parameters"             : {
+      "MODE"                 : "DDL_AND_DATA"
+    , "SOURCE_DIRECTORY"     : "export/json/%location%"
+    , "TARGET_DIRECTORY"     : "%operation%/json/%connection%/%location%"
+    }
+  , "tasks"                  : [
+      "oracleVector"
+    ]
+  },{
+    "operation"              : "fileRoundtrip"
+  , "source"                 : "file-staging"
+  , "targets"                : [
+      "oracle#1"
+    ]
+  , "parser"                 : "SQL"
+  , "parameters"             : {
+      "MODE"                 : "DDL_AND_DATA"
+    , "SOURCE_DIRECTORY"     : "export/json/%location%"
+    , "TARGET_DIRECTORY"     : "%operation%/upload/%connection%/%location%"
+    }
+  , "tasks"                  : [
+      "oracleVector"
+    ]
+  }]
+}

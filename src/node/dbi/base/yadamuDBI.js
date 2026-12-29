@@ -148,7 +148,9 @@ class YadamuDBI extends EventEmitter {
   
   get TABLE_MAX_ERRORS()             { return this.parameters.TABLE_MAX_ERRORS            || DBIConstants.TABLE_MAX_ERRORS };
   get TOTAL_MAX_ERRORS()             { return this.parameters.TOTAL_MAX_ERRORS            || DBIConstants.TOTAL_MAX_ERRORS };
-  get MODE()                         { return this.parameters.MODE                        || DBIConstants.MODE }
+  // MODE=YADAMU_DDL is a DDL_ONLY operation that creates the target schema from the DDL generated from the metadata, rather than by replaying the source's DDL.
+  get MODE()                         { return this.parameters.MODE === 'YADAMU_DDL' ? 'DDL_ONLY' : this.parameters.MODE || DBIConstants.MODE }
+  get GENERATE_DDL()                 { return this.parameters.MODE === 'YADAMU_DDL' }
   get ON_ERROR()                     { return this.parameters.ON_ERROR                    || DBIConstants.ON_ERROR }
   get INFINITY_MANAGEMENT()          { return this.parameters.INFINITY_MANAGEMENT         || DBIConstants.INFINITY_MANAGEMENT };
   get STAGING_FILE_RETENTION()       { return this.parameters.STAGING_FILE_RETENTION      || DBIConstants.STAGING_FILE_RETENTION }
@@ -1192,6 +1194,8 @@ class YadamuDBI extends EventEmitter {
         return results
       } catch (e) {
         this.emit(YadamuConstants.DDL_COMPLETE,startTime,e)
+        // Return the cause, as an _executeDDL that catches its own exceptions does, so the writer fails the operation rather than loading data into a schema whose DDL failed.
+        return e
       }
     }
     else {
@@ -2088,6 +2092,24 @@ class YadamuDBI extends EventEmitter {
      throw new Error(` Parallel operations not supported. Class Factory implementation not provided for "${this.constructor.name}". Cannot create worker.`)
   }
   
+  /*
+  **
+  ** In-process PARALLEL workers share the manager's pool, and each worker holds one of its connections while it copies a table.
+  ** Returns the connection properties with the pool's size limit (limitProperty) raised to one connection per worker plus the manager's,
+  ** unless the connection properties set the limit, or the driver's default limit (driverDefault) is already large enough.
+  **
+  */
+
+  static get MANAGER_POOL_CONNECTIONS() { return 2 }
+
+  getParallelPoolProperties(limitProperty,driverDefault) {
+    const poolSize = (parseInt(this.yadamu.PARALLEL) || 0) + YadamuDBI.MANAGER_POOL_CONNECTIONS
+    if ((this.CONNECTION_PROPERTIES[limitProperty] !== undefined) || (poolSize <= driverDefault)) {
+      return this.CONNECTION_PROPERTIES
+    }
+    return { ...this.CONNECTION_PROPERTIES, [limitProperty] : poolSize }
+  }
+
   async setWorkerConnection() {
     // DBI implementations that do not use a pool / connection mechansim need to overide this function. eg MSSQLSERVER
     this.connection = await this.manager.getConnectionFromPool()    

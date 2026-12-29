@@ -32,7 +32,7 @@ class MsSQLWriter extends YadamuWriter {
     if (this.tableInfo.insertMode === 'BCP') {
       try {       
         await this.dbi.createSavePoint()
-        const results = await this.dbi.bulkInsert(batch);
+        const results = await this.dbi.bulkInsert(batch,this.tableInfo.identityInsertTable);
 		this.endTime = performance.now();
         this.adjustRowCounts(rowCount)
 		this.releaseBatch(batch)

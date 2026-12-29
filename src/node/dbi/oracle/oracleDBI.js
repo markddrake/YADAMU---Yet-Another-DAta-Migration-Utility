@@ -1332,6 +1332,26 @@ class OracleDBI extends YadamuDBI {
 
   }
 
+  /*
+  **
+  ** The dimensions, format and storage of the vector columns in the tables of the target schema, e.g. tables created from the source DDL. A vector arrives
+  ** in its JSON form, which does not say whether a sparse vector, or an array of packed BINARY values, is meant.
+  **
+  */
+
+  async getTargetVectorColumns(schema) {
+	if (this.DATABASE_VERSION < 23) {
+	  return {}
+	}
+	const results = await this.executeSQL(this.STATEMENT_LIBRARY_CLASS.SQL_VECTOR_COLUMNS,[schema])
+	return results.rows.reduce((vectorColumns,[tableName,columnName,vectorInfo]) => {
+	  const [dimensions,format,storage] = vectorInfo.slice(vectorInfo.indexOf('(')+1,-1).split(',')
+	  vectorColumns[tableName] = vectorColumns[tableName] || {}
+	  vectorColumns[tableName][columnName] = [dimensions === '*' ? null : Number(dimensions), format === '*' ? null : format, storage]
+	  return vectorColumns
+	},{})
+  }
+
   async getSchemaMetadata() {
 
     const options = (this.DATABASE_VERSION < 12) ? this.SCHEMA_METADATA_OPTIONS_XML : JSON.stringify(this.SCHEMA_METADATA_OPTIONS)
@@ -1728,11 +1748,23 @@ class OracleDBI extends YadamuDBI {
 	  // Try Row By Row
 	  try {
 		let results = await this.rollbackTransaction()
-	    results = await this.executeSQL(copyOperation.dml2,[{dir: oracledb.BIND_IN, type: oracledb.NUMBER, val: this.TABLE_MAX_ERRORS},{dir: oracledb.BIND_OUT, type: oracledb.STRING}])
+	    results = await this.executeSQL(copyOperation.dml2,[{dir: oracledb.BIND_IN, type: oracledb.NUMBER, val: this.TABLE_MAX_ERRORS},{dir: oracledb.BIND_OUT, type: oracledb.STRING},{dir: oracledb.BIND_OUT, type: oracledb.STRING, maxSize: 32767}])
+		const rowErrors = results.outBinds[1]
 	    results = JSON.parse(results.outBinds[0])
-		copyState.read = results.rowsAffected
+		// Rows rejected by the row-by-row load, and rows never attempted because TABLE_MAX_ERRORS was exceeded, are skipped,
+		// so reportCopyResults() reports the shortfall as an error instead of logging a partial load as successful.
+		copyState.read = results.rowCount
 	    copyState.written = results.rowsAffected
 		copyState.rejected = results.rowsRejected
+		copyState.skipped = results.rowCount - results.rowsAffected
+		if (rowErrors) {
+		  rowErrors.split('\n').filter((message) => { return message.length > 0 }).forEach((message) => {
+		    this.LOGGER.warning([this.DATABASE_VENDOR,this.ROLE,'COPY',tableName,'REJECTED'],message)
+		  })
+		}
+		if (results.rowCount > results.rowsRead) {
+		  this.LOGGER.error([this.DATABASE_VENDOR,this.ROLE,'COPY',tableName],`TABLE_MAX_ERRORS (${this.TABLE_MAX_ERRORS}) exceeded: ${results.rowsRejected} rows rejected and ${results.rowCount - results.rowsRead} rows not attempted. Loaded ${results.rowsAffected} of ${results.rowCount} rows.`)
+		}
 	    results = await this.commitTransaction()
 	    copyState.committed = copyState.written 
 	    copyState.written = 0

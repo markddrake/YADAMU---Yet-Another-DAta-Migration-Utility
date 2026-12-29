@@ -88,6 +88,21 @@ class OracleOutputManager extends YadamuOutputManager {
 			default:
               return null
           }
+        case this.dbi.DATA_TYPES.ORACLE_VECTOR_TYPE: {
+          // A vector arrives in its JSON form: an array of numbers, or {dimensions, indices, values} with 1 based indices for a sparse vector.
+          // Bind it as a typed array in the column's format. A flexible format is bound as FLOAT64, which holds every value of the other numeric formats exactly.
+          // A sparse vector is bound as the text TO_VECTOR accepts, [dimensions,[0 based indices],[values]]: the driver cannot bind a sparse vector with no non-zero values.
+          // targetDataTypes and sizeConstraints are both in bind order.
+          const [dimensions,format,storage] = this.tableInfo.sizeConstraints?.[idx] || []
+          const VectorArray = { FLOAT32 : Float32Array, INT8 : Int8Array, BINARY : Uint8Array }[format] || Float64Array
+          return (storage === 'SPARSE') ? (col,idx) =>  {
+            col = (typeof col === 'string') ? JSON.parse(col) : col
+            return JSON.stringify([col.dimensions,col.indices.map((index) => { return index - 1 }),col.values])
+          } : (col,idx) =>  {
+            col = (typeof col === 'string') ? JSON.parse(col) : col
+            return Array.isArray(col) ? VectorArray.from(col) : col
+          }
+        }
         case this.dbi.DATA_TYPES.ORACLE_BFILE_TYPE:
           return (col,idx) =>  {
             return typeof col === 'object' ? JSON.stringify(col) : col

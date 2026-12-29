@@ -376,6 +376,9 @@ BEGIN
   CURSOR FOR 
   select c.table_name "TABLE_NAME"
         ,group_concat(case 
+                        when data_type in ('vector') then
+                          -- Compare a vector's float32 values exactly: VEC_ToText prints only 6 significant digits.
+                          concat('hex("',column_name,'")')
                         when data_type in ('double') and (V_DOUBLE_PRECISION < 18) then
                           concat('round("',column_name,'",',V_DOUBLE_PRECISION,')') 
 		                when ((data_type = 'longtext') and (check_clause is not null)) then
@@ -419,6 +422,14 @@ BEGIN
                       end
 					  order by ordinal_position separator ',')  "SOURCE_COLUMNS"
         ,group_concat(case 
+                        when data_type in ('vector') then
+                          -- Compare a vector's float32 values exactly. A vector stored as the text of a JSON array is converted to a vector first.
+                          case
+                            when target_data_type = 'vector' then
+                              concat('hex("',column_name,'")')
+                            else
+                              concat('hex(VEC_FromText("',column_name,'"))')
+                          end
                         when data_type in ('double') and (V_DOUBLE_PRECISION < 18) then
                           concat('round("',column_name,'",',V_DOUBLE_PRECISION,')') 
 		                when ((data_type = 'longtext') and (check_clause is not null)) then
@@ -432,6 +443,9 @@ BEGIN
                           end
                         when data_type in ('blob', 'varbinary', 'binary') then
                           concat('hex("',column_name,'")') 
+                        when target_data_type in ('set') then
+                          -- A set column in both tables: compare it as the JSON_ARRAY the source's set is compared as.
+                          concat('JSON_EXTRACT(CONCAT(''["'',REPLACE("',column_name,'",'','',''","''),''"]''),''$'')') 
                         when data_type in ('set') then
 						  -- A Set in the source schema will transformed into a JSON_ARRAY in the target database and then stored as JSON in the compare schema.
 						  -- Use JSON_EXTRACT to normalize spacing of JSON.
@@ -462,7 +476,8 @@ BEGIN
                       end 
                       order by ordinal_position separator ',')  "TARGET_COLUMNS"
    from (
-     select distinct c.table_catalog, c.table_schema, c.table_name,column_name,ordinal_position,data_type,column_type,character_maximum_length,numeric_precision,numeric_scale,datetime_precision,cc.check_clause 
+     -- target_data_type: the type of the column in the target table, e.g. set when the target table was created from the source's DDL.
+     select distinct c.table_catalog, c.table_schema, c.table_name,c.column_name,c.ordinal_position,c.data_type,c.column_type,c.character_maximum_length,c.numeric_precision,c.numeric_scale,c.datetime_precision,cc.check_clause,tc.data_type target_data_type
        from information_schema.columns c
        left join information_schema.tables t
          on t.table_name = c.table_name 
@@ -471,7 +486,11 @@ BEGIN
           on cc.table_name = c.table_name 
          and cc.constraint_schema = c.table_schema
 		 and cc.constraint_name = c.column_name
-         and check_clause = concat('json_valid("',column_name,'")')  
+         and check_clause = concat('json_valid("',c.column_name,'")')  
+       left join information_schema.columns tc
+         on tc.table_schema = P_TARGET_SCHEMA
+        and tc.table_name = c.table_name
+        and tc.column_name = c.column_name
        where c.extra <> 'VIRTUAL GENERATED'
          and t.table_type = 'BASE TABLE'
          and t.table_schema = P_SOURCE_SCHEMA

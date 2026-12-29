@@ -47,7 +47,7 @@ class YadamuCopyManager {
 	this.dbi.yadamu.recordMetrics(tableName,copyState);  
   }
   
-  async copyOperation(taskList,worker,mode,sourceVendor) {
+  async copyOperation(taskList,worker,concurrency,sourceVendor) {
 
     let result = undefined
 	let operationAborted = false;
@@ -76,8 +76,11 @@ class YadamuCopyManager {
         taskList.length = 0;
       }
 	}
-    if (!worker.isManager()) {
-	  await worker.destroyWorker() 
+    finally {
+      // Always release the worker: final() and destroy() wait for the workers that are still active.
+      if (!worker.isManager()) {
+	    await worker.destroyWorker()
+	  }
 	}
 	return result
   }
@@ -94,7 +97,7 @@ class YadamuCopyManager {
 	const concurrency = workerCount > 0 ? `PARALLEL (${workerCount})` : 'SEQUENTIAL'
 	
 	const copyOperations = workers.map((worker,idx) => { 
-	  return this.copyOperation(taskList,worker)
+	  return this.copyOperation(taskList,worker,concurrency,sourceVendor)
     })
 	  
     this.LOGGER.info(['PIPELINE','COPY',concurrency,sourceVendor,this.dbi.DATABASE_VENDOR],`Processing ${taskCount} Tables`);
@@ -102,8 +105,8 @@ class YadamuCopyManager {
     // this.LOGGER.trace([this.constructor.name,'COPY',concurrency,sourceVendor,this.dbi.DATABASE_VENDOR,'COPY_OPERATIONS',copyOperations.length],'WAITING')
 	const results = await Promise.allSettled(copyOperations)
 	// this.LOGGER.trace([this.constructor.name,,concurrency,sourceVendor,this.dbi.DATABASE_VENDOR,workerCount,'COPY_OPERATIONS',copyOperations.length],'PROCESSING')
-	const fatalError = results.find((result) => { return result.value instanceof Error })?.value
-	if (fatalError) throw fatalError
+	const failure = results.find((result) => { return (result.status === 'rejected') || (result.value instanceof Error) })
+	if (failure) throw failure.status === 'rejected' ? failure.reason : failure.value
 	return results
   }  
   

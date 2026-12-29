@@ -254,7 +254,8 @@ class CockroachDBI extends YadamuDBI {
 	
     this.logConnectionProperties()
 	let sqlStartTime = performance.now()
-	this.pool = new Pool(this.CONNECTION_PROPERTIES)
+	// pg-pool's default (max 10, no connection timeout) makes in-process workers beyond the ninth wait for a connection, so PARALLEL above 8 runs only 9 at once.
+	this.pool = new Pool(this.getParallelPoolProperties('max',10))
     this.SQL_TRACE.traceTiming(sqlStartTime,performance.now())
 	
 	this.pool.on('error',(err, p) => {

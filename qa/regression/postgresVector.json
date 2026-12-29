@@ -1,0 +1,60 @@
+{
+  "operation"                : "dbRoundTrip"
+, "connections"              : "connections.json"
+, "tasks"                    : "tasks.json"
+, "recreateSchema"           : true
+, "createDirectory"          : true
+, "tests"                    : [{
+    "source"                 : "postgres#1"
+  , "target"                 : "postgres#1"
+  , "tasks"                  : [
+      "postgresVector"
+    ]
+  },{
+    "source"                 : "postgres#1"
+  , "target"                 : "mysql#1"
+  , "tasks"                  : [
+      "postgresVector"
+    ]
+  },{
+    "operation"              : "export"
+  , "source"                 : "postgres#1"
+  , "target"                 : "file-staging"
+  , "parameters"             : {
+	  "MODE"                 : "DDL_AND_DATA"
+    , "DIRECTORY"            : "%operation%/json/%vendor%"
+    }
+  , "tasks"                  : [
+      "postgresVector"
+	]
+  },{
+    "operation"              : "fileRoundtrip"
+  , "source"                 : "file-staging"
+  , "targets"                : [
+      "postgres#1"
+    ]
+  , "parameters"             : {
+      "MODE"                 : "DDL_AND_DATA"
+    , "SOURCE_DIRECTORY"     : "export/json/%location%"
+    , "TARGET_DIRECTORY"     : "%operation%/json/%connection%/%location%"
+    }
+  , "tasks"                  : [
+      "postgresVector"
+    ]
+  },{
+    "operation"              : "fileRoundtrip"
+  , "source"                 : "file-staging"
+  , "targets"                : [
+      "postgres#1"
+    ]
+  , "parser"                 : "SQL"
+  , "parameters"             : {
+      "MODE"                 : "DDL_AND_DATA"
+    , "SOURCE_DIRECTORY"     : "export/json/%location%"
+    , "TARGET_DIRECTORY"     : "%operation%/upload/%connection%/%location%"
+    }
+  , "tasks"                  : [
+      "postgresVector"
+    ]
+  }]
+}

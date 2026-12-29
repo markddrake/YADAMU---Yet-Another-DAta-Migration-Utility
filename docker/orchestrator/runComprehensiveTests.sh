@@ -6,4 +6,7 @@ set -e
 
 /usr/local/bin/standardTests.sh 2>&1 | tee -a "$LOG_DIR/comprehensiveTests.log"
 
+# Standard, then advanced (the DDL and vector suites), then extended
+/usr/local/bin/advancedTests.sh 2>&1 | tee -a "$LOG_DIR/comprehensiveTests.log"
+
 /usr/local/bin/extendedTests.sh 2>&1 | tee -a "$LOG_DIR/comprehensiveTests.log"

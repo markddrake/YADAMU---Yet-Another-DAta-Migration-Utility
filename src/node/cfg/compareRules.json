@@ -166,6 +166,7 @@
 		"mariadb" : true,
 		"oracle"  : true,
 		"mysql"   : true,
+		"mssql"   : true,
 		"vertica" : true
 	},
 	"MIN_BIGINT_IS_NULL": {

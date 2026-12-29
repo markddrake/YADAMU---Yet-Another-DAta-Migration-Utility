@@ -16,6 +16,11 @@ class MsSQLParser extends YadamuParser {
 			                    .replace(/&#x20;/g,' ')
 			
 		   }     
+		 case this.dbi.DATA_TYPES.MSSQL_VECTOR_TYPE:
+		   // A vector is read as the text of a JSON array of exact (17 digit) values, see MsSQLStatementLibrary.SQL_SCHEMA_INFORMATION.
+		   return (row,idx)  => {
+			 row[idx] = row[idx] === null ? null : JSON.parse(row[idx])
+		   }
 		default:
   		   return null;
       }

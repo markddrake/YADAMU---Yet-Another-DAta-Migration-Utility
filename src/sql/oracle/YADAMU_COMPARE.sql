@@ -520,6 +520,17 @@ $END
    		       'case when t."' || atc.COLUMN_NAME || '" is NULL then NULL else dbms_crypto.HASH(t."' || atc.COLUMN_NAME || '",' || V_HASH_METHOD || ') end /* BLOB  */ "' || atc.COLUMN_NAME || '"'
 			 when atc.DATA_TYPE in ('CLOB','NCLOB')  then
 		        'case when t."' || atc.COLUMN_NAME || '" is NULL then NULL when DBMS_LOB.GETLENGTH("' || atc.COLUMN_NAME || '") = 0 then NULL else dbms_crypto.HASH(t."' || atc.COLUMN_NAME || '",' || V_HASH_METHOD || ') end /* CLOB */ "' || atc.COLUMN_NAME || '"'
+			 $IF DBMS_DB_VERSION.VERSION >= 23 $THEN
+			 when atc.DATA_TYPE = 'VECTOR' then
+			   -- A VECTOR cannot be used in a set operation. Compare its text form, at the precision of its format. A flexible format column is compared
+			   -- as FLOAT64, since a copy through JSON loads it as FLOAT64.
+			   case
+			     when (V_HASH_METHOD < 0) then
+			       'FROM_VECTOR(' || case when atc.VECTOR_INFO like 'VECTOR(%,*,%' then 'TO_VECTOR(t."' || atc.COLUMN_NAME || '",*,FLOAT64)' else 't."' || atc.COLUMN_NAME || '"' end || ' RETURNING VARCHAR2(4000)) "' || atc.COLUMN_NAME || '"'
+			     else
+			       'case when t."' || atc.COLUMN_NAME || '" is NULL then NULL else dbms_crypto.HASH(FROM_VECTOR(' || case when atc.VECTOR_INFO like 'VECTOR(%,*,%' then 'TO_VECTOR(t."' || atc.COLUMN_NAME || '",*,FLOAT64)' else 't."' || atc.COLUMN_NAME || '"' end || ' RETURNING CLOB),' || V_HASH_METHOD || ') end /* VECTOR */ "' || atc.COLUMN_NAME || '"'
+			   end
+			 $END
 		     when ((TYPECODE  = 'OBJECT') and (atc.DATA_TYPE not in ('XMLTYPE','ANYDATA','RAW'))) then
 			   case 
 			     when (V_OBJECTS_RULE = 'SKIP') then
@@ -582,6 +593,10 @@ $ELSE
 $END
    and aat.NESTED = 'NO'
    and aat.SECONDARY = 'N'
+   $IF DBMS_DB_VERSION.VERSION >= 23 $THEN
+   -- The tables that hold a vector index (VECTOR$<index>$<n>_<n>_<n>$...) are maintained by the index, and are not flagged as SECONDARY.
+   and not REGEXP_LIKE(aat.TABLE_NAME,'^VECTOR\$.+\$[0-9]+_[0-9]+_[0-9]+\$')
+   $END
    and (aat.IOT_TYPE is NULL or aat.IOT_TYPE = 'IOT')
    and (
 	    ((aat.TABLE_TYPE is NULL) and ((atc.HIDDEN_COLUMN = 'NO') and ((atc.VIRTUAL_COLUMN = 'NO') or ((atc.VIRTUAL_COLUMN = 'YES') and (atc.DATA_TYPE = 'XMLTYPE')))))

@@ -20,7 +20,8 @@ class MsSQLStatementLibrary extends DefaultStatmentLibrary {
                          order by "ORDINAL_POSITION"
                            for XML PATH('')),1,1,'['),']') "COLUMN_NAME_ARRAY" 
                      ,concat(stuff((
-                        select concat(',"',master.dbo.sp_JSON_ESCAPE(DATA_TYPE),'"') as "data()"
+                        -- INFORMATION_SCHEMA reports a rowversion column by its deprecated name, timestamp, which is not a date-time type.
+                        select concat(',"',case when DATA_TYPE = 'timestamp' then 'rowversion' else master.dbo.sp_JSON_ESCAPE(DATA_TYPE) end,'"') as "data()"
                          from "INFORMATION_SCHEMA"."COLUMNS" c
                         where t."TABLE_CATALOG" = c."TABLE_CATALOG"
                           and t."TABLE_SCHEMA" = c."TABLE_SCHEMA"

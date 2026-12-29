@@ -1,11 +1,13 @@
 
 import YadamuCompare   from '../base/yadamuCompare.js'
+import YadamuLibrary   from '../../lib/yadamuLibrary.js'
 
 class MariadbCompare extends YadamuCompare {    static get SQL_SCHEMA_TABLE_NAMES()    { return _SQL_SCHEMA_TABLE_NAMES }
 
-static #SQL_SCHEMA_TABLE_ROWS = `select TABLE_NAME, TABLE_ROWS from INFORMATION_SCHEMA.TABLES where TABLE_SCHEMA = ?`;
+  // Tables only: a schema created from the source's DDL also has views and sequences.
+  static #SQL_SCHEMA_TABLE_ROWS = `select TABLE_NAME, TABLE_ROWS from INFORMATION_SCHEMA.TABLES where TABLE_SCHEMA = ? and TABLE_TYPE = 'BASE TABLE'`;
 
-  static #SQL_ACCURATE_ROW_COUNT = `select group_concat(concat('select ''',TABLE_NAME,''' "TABLE_NAME", count(*) TABLE_ROWS from "',TABLE_SCHEMA,'"."',TABLE_NAME,'"') SEPARATOR ' union all ' ) "SQL_STATEMENT" from INFORMATION_SCHEMA.TABLES where TABLE_SCHEMA = ?`;  
+  static #SQL_ACCURATE_ROW_COUNT = `select group_concat(concat('select ''',TABLE_NAME,''' "TABLE_NAME", count(*) TABLE_ROWS from "',TABLE_SCHEMA,'"."',TABLE_NAME,'"') SEPARATOR ' union all ' ) "SQL_STATEMENT" from INFORMATION_SCHEMA.TABLES where TABLE_SCHEMA = ? and TABLE_TYPE = 'BASE TABLE'`;  
 
   static #SQL_COMPARE_SCHEMAS =  `CALL COMPARE_SCHEMAS(?,?,?);`;
 
@@ -59,17 +61,61 @@ order by TABLE_NAME`;
        ,failed     : []
       }
 
-      const compareRules =  JSON.stringify(this.formatCompareRules(rules))
+      // A DDL_ONLY operation copies no data, so only the DDL is compared.
+      if (this.configuration.parameters?.MODE !== 'DDL_ONLY') {
 
-      let results = await this.dbi.executeSQL(MariadbCompare.SQL_COMPARE_SCHEMAS,[source,target,compareRules])
+        const compareRules =  JSON.stringify(this.formatCompareRules(rules))
 
-      const successful = await this.dbi.executeSQL(MariadbCompare.SQL_SUCCESS,{})
-      report.successful = successful
+        let results = await this.dbi.executeSQL(MariadbCompare.SQL_COMPARE_SCHEMAS,[source,target,compareRules])
+
+        const successful = await this.dbi.executeSQL(MariadbCompare.SQL_SUCCESS,{})
+        report.successful = successful
      
-      const failed = await this.dbi.executeSQL(MariadbCompare.SQL_FAILED,{})
-      report.failed = failed
+        const failed = await this.dbi.executeSQL(MariadbCompare.SQL_FAILED,{})
+        report.failed = failed
+      }
 
+      // DDL is generated from MariaDB 10.3 on. An older source exports DDL generated from its metadata, which matches its tables but not its other objects.
+      if (this.configuration.ddlApplied && (YadamuLibrary.compareVersions(this.dbi.DATABASE_VERSION,'10.3') >= 0)) {
+        report.failed.push(...await this.compareDDL(source,target))
+      }
       return report
+    }
+
+    async compareDDL(source,target) {
+
+      /*
+      **
+      ** When the target schema was created from the source schema's DDL, the DDL generated from the target must match the DDL generated from the source.
+      ** SHOW CREATE qualifies a reference to an object in another schema, so a target object that refers to the source schema does not match.
+      **
+      */
+
+      const failed = []
+      // A DDL_ONLY operation does not apply the statements that copy state.
+      const ddlOnly = (this.configuration.parameters?.MODE === 'DDL_ONLY') || (this.configuration.ddlApplied === 'DDL_ONLY')
+      const isComparable = (ddl) => { return !(ddlOnly && ddl.startsWith(this.dbi.STATEMENT_LIBRARY_CLASS.DATA_MARKER)) }
+      const sourceDDL = (await this.dbi.generateDDL(source)).filter(isComparable)
+      const targetDDL = (await this.dbi.generateDDL(target)).filter(isComparable)
+
+      const unmatched = new Map()
+      sourceDDL.forEach((ddl) => { unmatched.set(ddl,(unmatched.get(ddl) || 0) + 1) })
+      const unexpected = targetDDL.filter((ddl) => {
+        const count = unmatched.get(ddl) || 0
+        unmatched.set(ddl,count - 1)
+        return count <= 0
+      })
+
+      const summarize = (ddl) => { return `DDL: ${ddl.replace(/^(\/\* YADAMU:[^*]*\*\/ )+/,'').split('\n')[0].substring(0,64)}` }
+      unmatched.forEach((count,ddl) => {
+        for (let i = 0; i < count; i++) {
+          failed.push([source,target,summarize(ddl),-1,-1,1,0,`Missing: ${ddl}`])
+        }
+      })
+      unexpected.forEach((ddl) => {
+        failed.push([source,target,summarize(ddl),-1,-1,0,1,`Unexpected: ${ddl}`])
+      })
+      return failed
     }
 			
 }

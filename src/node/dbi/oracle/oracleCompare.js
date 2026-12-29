@@ -41,7 +41,9 @@ order by TABLE_NAME`;
   and att.DROPPED = 'NO'
    and att.TEMPORARY = 'N'
    and att.NESTED = 'NO'
-   and (att.IOT_TYPE is NULL or att.IOT_TYPE = 'IOT')`;
+   and (att.IOT_TYPE is NULL or att.IOT_TYPE = 'IOT')
+   -- The tables that hold a vector index (VECTOR$<index>$<n>_<n>_<n>$...) are maintained by the index, and are not flagged as SECONDARY.
+   and not REGEXP_LIKE(att.TABLE_NAME,'^VECTOR\\$.+\\$[0-9]+_[0-9]+_[0-9]+\\$')`;
 						  
     static get SQL_SCHEMA_TABLE_ROWS()     { return this.#SQL_SCHEMA_TABLE_ROWS }
     static get SQL_COMPARE_SCHEMAS()       { return this.#SQL_COMPARE_SCHEMAS }

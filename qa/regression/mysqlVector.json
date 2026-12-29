@@ -1,0 +1,45 @@
+{
+  "operation"                : "dbRoundTrip"
+, "connections"              : "connections.json"
+, "tasks"                    : "tasks.json"
+, "recreateSchema"           : true
+, "createDirectory"          : true
+, "tests"                    : [{
+    "source"                 : "mysql#1"
+  , "target"                 : "mysql#1"
+  , "tasks"                  : [
+      "mysqlVector"
+    ]
+  },{
+    "source"                 : "mysql#1"
+  , "target"                 : "postgres#1"
+  , "tasks"                  : [
+      "mysqlVector"
+    ]
+  },{
+    "operation"              : "export"
+  , "source"                 : "mysql#1"
+  , "target"                 : "file-staging"
+  , "parameters"             : {
+	  "MODE"                 : "DDL_AND_DATA"
+    , "DIRECTORY"            : "%operation%/json/%vendor%"
+    }
+  , "tasks"                  : [
+      "mysqlVector"
+	]
+  },{
+    "operation"              : "fileRoundtrip"
+  , "source"                 : "file-staging"
+  , "targets"                : [
+      "mysql#1"
+    ]
+  , "parameters"             : {
+      "MODE"                 : "DDL_AND_DATA"
+    , "SOURCE_DIRECTORY"     : "export/json/%location%"
+    , "TARGET_DIRECTORY"     : "%operation%/json/%connection%/%location%"
+    }
+  , "tasks"                  : [
+      "mysqlVector"
+    ]
+  }]
+}

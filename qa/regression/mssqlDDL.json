@@ -1,0 +1,91 @@
+{
+  "operation"                : "dbRoundTrip"
+, "connections"              : "connections.json"
+, "tasks"                    : "tasks.json"
+, "recreateSchema"           : true
+, "createDirectory"          : true
+, "tests"                    : [{
+    "source"                 : "mssql#1"
+  , "target"                 : "mssql#1"
+  , "tasks"                  : [
+      "mssqlDDL"
+    ]
+  },{
+    "operation"              : "export"
+  , "source"                 : "mssql#1"
+  , "target"                 : "file-staging"
+  , "parameters"             : {
+	  "MODE"                 : "DDL_AND_DATA"
+    , "DIRECTORY"            : "%operation%/json/%vendor%"
+    }
+  , "tasks"                  : [
+      "mssqlDDL"
+	]
+  },{
+    "operation"              : "fileRoundtrip"
+  , "source"                 : "file-staging"
+  , "targets"                : [
+      "mssql#1"
+    , "mssql#2"
+    ]
+  , "parameters"             : {
+      "MODE"                 : "DDL_AND_DATA"
+    , "SOURCE_DIRECTORY"     : "export/json/%location%"
+    , "TARGET_DIRECTORY"     : "%operation%/json/%connection%/%location%"
+    }
+  , "tasks"                  : [
+      "mssqlDDL"
+    ]
+  },{
+    "operation"              : "export"
+  , "source"                 : "mssql#1"
+  , "target"                 : "file-staging"
+  , "parameters"             : {
+      "MODE"                 : "DDL_ONLY"
+    , "DIRECTORY"            : "%operation%/ddl/%vendor%"
+    }
+  , "tasks"                  : [
+      "mssqlDDL"
+    ]
+  },{
+    "operation"              : "fileRoundtrip"
+  , "source"                 : "file-staging"
+  , "targets"                : [
+      "mssql#1"
+    , "mssql#2"
+    ]
+  , "parameters"             : {
+      "MODE"                 : "DDL_ONLY"
+    , "SOURCE_DIRECTORY"     : "export/ddl/%location%"
+    , "TARGET_DIRECTORY"     : "%operation%/ddl/%connection%/%location%"
+    }
+  , "tasks"                  : [
+      "mssqlDDL"
+    ]
+  },{
+    "operation"              : "export"
+  , "source"                 : "mssql#2"
+  , "target"                 : "file-staging"
+  , "parameters"             : {
+	  "MODE"                 : "DDL_AND_DATA"
+    , "DIRECTORY"            : "%operation%/version/%vendor%"
+    }
+  , "tasks"                  : [
+      "mssqlDDL"
+	]
+  },{
+    "operation"              : "fileRoundtrip"
+  , "source"                 : "file-staging"
+  , "targets"                : [
+      "mssql#1"
+    ]
+  , "parameters"             : {
+      "MODE"                 : "DDL_AND_DATA"
+    , "SOURCE_DIRECTORY"     : "export/version/%location%"
+    , "TARGET_DIRECTORY"     : "%operation%/version/%connection%/%location%"
+    }
+  , "tasks"                  : [
+      "mssqlDDL"
+    ]
+  }]
+}

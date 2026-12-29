@@ -194,6 +194,14 @@ class OracleStatementGenerator extends YadamuStatementGenerator {
 			 default:
                return { type: oracledb.BUFFER, maxSize :  this.BIND_LENGTH.BOOLEAN }   
 		   }			   
+         case this.dbi.DATA_TYPES.ORACLE_VECTOR_TYPE:
+           // The output manager supplies a dense vector as a typed array in the column's format, and a sparse vector as the text TO_VECTOR accepts:
+           // the driver cannot bind a sparse vector with no non-zero values (ORA-21560).
+           if (tableInfo.sizeConstraints[idx]?.[2] === 'SPARSE') {
+             tableInfo.lobColumns = true
+             return {type : oracledb.DB_TYPE_CLOB, maxSize : this.BIND_LENGTH.CLOB}
+           }
+           return { type: oracledb.DB_TYPE_VECTOR }
          case this.dbi.DATA_TYPES.SPATIAL_TYPE:
 		   tableInfo.lobColumns = true;
            // return {type : oracledb.CLOB}
@@ -286,6 +294,7 @@ class OracleStatementGenerator extends YadamuStatementGenerator {
 	for (const idx in bindOrdering) {
 	  columnNames.push(tableInfo.columnNames[bindOrdering[idx]])
 	  targetDataTypes.push(tableInfo.targetDataTypes[bindOrdering[idx]])
+	  sizeConstraints.push(tableInfo.sizeConstraints[bindOrdering[idx]])
 	  binds.push(tableInfo.binds[bindOrdering[idx]])
 	  lobBinds.push(tableInfo.lobBinds[bindOrdering[idx]])
 	}
@@ -344,28 +353,42 @@ declare
   V_INSERT_COUNT NUMBER := 0;
   V_REJECT_COUNT NUMBER := 0;
   V_REJECT_LIMIT NUMBER := 0;
+  V_READ_COUNT   NUMBER := 0;
+  V_ROW_COUNT    NUMBER := 0;
+  V_ERRORS       VARCHAR2(32767);
   cursor fetchData is ${plsql ? `WITH\n${plsql}\n` : ''}select ${externalColumnNames.join(",")} from ${externalTableName};
 begin
   V_REJECT_LIMIT := :1;
   for r in fetchData loop
   	exit when (V_REJECT_COUNT > V_REJECT_LIMIT);
+    V_READ_COUNT := V_READ_COUNT + 1;
     begin
       insert ${plsql ? `/*+ WITH_PLSQL */` : '/*+ APPEND */'} into "${targetSchema}"."${tableName}" (${externalColumnNames.join(",")})
       values (${externalInsertOperations.join(",")});
 	  V_INSERT_COUNT := V_INSERT_COUNT + 1;
     exception
-      when others then 
-	    V_REJECT_COUNT := V_REJECT_COUNT + 1;		
+      when others then
+	    V_REJECT_COUNT := V_REJECT_COUNT + 1;
+	    -- Keep the first rejected rows' errors, so the caller can report them.
+	    if (V_REJECT_COUNT <= 10) then
+	      V_ERRORS := substr(V_ERRORS || 'Row ' || V_READ_COUNT || ': ' || replace(SQLERRM,chr(10),' ') || chr(10),1,32000);
+	    end if;
     end;
   end loop;
+  -- When the reject limit stopped the load, count the rows that were never attempted.
+  V_ROW_COUNT := V_READ_COUNT;
+  if (V_REJECT_COUNT > V_REJECT_LIMIT) then
+    select count(*) into V_ROW_COUNT from ${externalTableName};
+  end if;
   ${this.generateCopyResult()}
+  :3 := V_ERRORS;
 end;
 `
 	   
   }
 
   generateCopyResult() {
-	 return `select JSON_SERIALIZE(JSON_OBJECT(key 'rowsAffected' value V_INSERT_COUNT,key 'rowsRejected' value V_REJECT_COUNT)) into :2 from dual;`
+	 return `select JSON_SERIALIZE(JSON_OBJECT(key 'rowsAffected' value V_INSERT_COUNT,key 'rowsRejected' value V_REJECT_COUNT,key 'rowsRead' value V_READ_COUNT,key 'rowCount' value V_ROW_COUNT)) into :2 from dual;`
   }
 
   generateCopyOperation(tableMetadata,tableInfo,externalColumnNames,externalColumnDefinitions,externalSelectList,copyColumnDefinitions,externalInsertOperations) {
@@ -439,6 +462,8 @@ end;
 	
 	// this.debugStatementGenerator(this.STATEMENT_GENERATOR_CLASS_OPTIONS,statementCache)
 	
+	const vectorColumns = (this.targetSchema === '%%SCHEMA%%') ? {} : await this.dbi.getTargetVectorColumns(this.targetSchema)
+
 	const tables = Object.keys(this.metadata); 
     tables.forEach((table,idx) => {
       
@@ -450,6 +475,17 @@ end;
 	  
       tableInfo.columnNames     = tableMetadata.columnNames
       tableInfo.sizeConstraints = tableMetadata.sizeConstraints
+
+	  // A vector column of a table that already exists, which the source may supply as JSON: write it as a vector with the column's dimensions, format and storage.
+	  if (vectorColumns[tableName]) {
+	    tableInfo.sizeConstraints = [...tableInfo.sizeConstraints]
+	    tableInfo.columnNames.forEach((columnName,idx) => {
+	      if (vectorColumns[tableName][columnName]) {
+	        tableInfo.targetDataTypes[idx] = this.dbi.DATA_TYPES.ORACLE_VECTOR_TYPE
+	        tableInfo.sizeConstraints[idx] = vectorColumns[tableName][columnName]
+	      }
+	    })
+	  }
       tableInfo.insertMode      = 'Batch';      
       tableInfo.columnMappings  = tableMetadata.source?.columnMappings || {}
 
@@ -581,6 +617,18 @@ end;
             copyColumnDefinition = `${copyColumnDefinition} ${this.LOADER_CLOB_TYPE}${nullSettings}` 
             externalSelect = `case when LENGTH(${externalSelect}) > 0 then ${externalSelect} else NULL end`
 			break
+          case this.dbi.DATA_TYPES.ORACLE_VECTOR_TYPE: {
+            // The data file holds the JSON form of the vector. A flexible format is loaded as FLOAT64, which holds every value of the other numeric formats exactly.
+            // tableInfo's arrays are in bind order.
+            const [dimensions,format,storage] = tableInfo.sizeConstraints[idx]
+            if (storage === 'SPARSE') {
+              value = `TO_VECTOR(:${(idx+1)},${dimensions || '*'},${format || 'FLOAT64'},SPARSE)`
+            }
+  	        externalDataType = this.dbi.DATA_TYPES.CLOB_TYPE
+            copyColumnDefinition = `${copyColumnDefinition} ${this.LOADER_CLOB_TYPE}${nullSettings}` 
+            externalSelect = `case when LENGTH(${externalSelect}) > 0 then TO_VECTOR(OBJECT_SERIALIZATION.DESERIALIZE_VECTOR(${externalSelect}),${dimensions || '*'},${format || 'FLOAT64'},${storage || 'DENSE'}) else NULL end`
+			break
+          }
           case this.dbi.DATA_TYPES.ORACLE_ANYDATA_TYPE:
   	        externalDataType = this.dbi.DATA_TYPES.CLOB_TYPE
   		    copyColumnDefinition = `${copyColumnDefinition} ${this.LOADER_CLOB_TYPE}`
@@ -626,7 +674,9 @@ end;
   	      case this.dbi.DATA_TYPES.TIMESTAMP_LTZ_TYPE:
 		    externalDataType = 'CHAR(36)'
 			copyColumnDefinition = `"${column}" ${externalDataType}`
-		    externalSelect = targetDataType.indexOf('ZONE') > 0 ? `to_timestamp_tz(${externalSelect},'YYYY-MM-DD"T"HH24:MI:SS.FF9TZH:TZM')` : `to_timestamp(${externalSelect},'YYYY-MM-DD"T"HH24:MI:SS.FF9"Z"')` 
+		    // The CHAR field is blank padded. Without rtrim() a value with no trailing Z, such as a SQL Server datetime2(7), leaves a blank where the mask
+		    // expects the "Z" literal, and the conversion fails with ORA-01861.
+		    externalSelect = targetDataType.indexOf('ZONE') > 0 ? `to_timestamp_tz(rtrim(${externalSelect}),'YYYY-MM-DD"T"HH24:MI:SS.FF9TZH:TZM')` : `to_timestamp(rtrim(${externalSelect}),'YYYY-MM-DD"T"HH24:MI:SS.FF9"Z"')` 
 			/*
 			switch (true) {
 			  case (targetDataType.indexOf('LOCAL') > 0):

@@ -11,6 +11,8 @@ docker exec                                              $CONTAINER_NAME mv /var
 docker cp docker/rdbms/mssql/testdata/$MSSQL_VERSION     $CONTAINER_NAME:/var/opt/mssql/stage/testdata
 docker cp docker/rdbms/mssql/testdata/Northwind          $CONTAINER_NAME:/var/opt/mssql/stage/testdata
 docker cp docker/rdbms/mssql/testdata/WideWorldImporters $CONTAINER_NAME:/var/opt/mssql/stage/testdata
+docker cp docker/rdbms/mssql/testdata/ddlTesting.sql     $CONTAINER_NAME:/var/opt/mssql/stage/testdata/
+docker cp docker/rdbms/mssql/testdata/vectorTesting.sql  $CONTAINER_NAME:/var/opt/mssql/stage/testdata/
 if [[ "$MSSQL_VERSION" > "2017" ]]; then docker exec     -u root -w / $CONTAINER_NAME chown -R mssql:root /var/opt/mssql/stage; fi
 docker exec                                              $CONTAINER_NAME bash /var/opt/mssql/stage/setup/configure.sh $MSSQL_VERSION
 docker exec    -u 0                                      $CONTAINER_NAME cp -r /var/opt/mssql/stage/log /mnt/shared/setup/$CONTAINER_NAME 

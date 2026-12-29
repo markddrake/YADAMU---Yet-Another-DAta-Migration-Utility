@@ -28,6 +28,10 @@
 - Sources setEnvironment.sh
 - Runs standard YADAMU tests
 
+**advancedTests.sh** - Advanced test suite
+- Sources setEnvironment.sh
+- Runs the DDL and vector suites (chooseTest.sh advanced), after standard and before extended
+
 **extendedTests.sh** - Extended test suite  
 - Sources setEnvironment.sh (if available)
 - Defines all test functions
@@ -40,6 +44,12 @@
 ```bash
 . initializeTests.sh      # Full init (rebuild images)
 standardTests.sh          # Run standard tests
+```
+
+**runAdvancedTests.sh** - Full advanced test run
+```bash
+. initializeTests.sh      # Full init (rebuild images)
+advancedTests.sh          # Run the DDL and vector tests
 ```
 
 **runExtendedTests.sh** - Full extended test run
@@ -94,8 +104,10 @@ docker compose up oracle21c
 | setEnvironment.sh | Set env vars | - | All test scripts |
 | initializeTests.sh | Full init + env | setEnvironment (implicitly) | Full test runners |
 | standardTests.sh | Run standard tests | setEnvironment.sh | runStandardTests.sh |
+| advancedTests.sh | Run DDL and vector tests | setEnvironment.sh | runAdvancedTests.sh, runComprehensiveTests.sh |
 | extendedTests.sh | Run extended tests | setEnvironment.sh | runExtendedTests.sh, runIndividualTest.sh |
 | runStandardTests.sh | Wrapper for standard | initializeTests.sh, standardTests.sh | docker-compose |
+| runAdvancedTests.sh | Wrapper for advanced | initializeTests.sh, advancedTests.sh | docker-compose |
 | runExtendedTests.sh | Wrapper for extended | initializeTests.sh, extendedTests.sh | docker-compose |
 | runIndividualTest.sh | Wrapper for individual | setEnvironment.sh, extendedTests.sh | docker-compose |
 
@@ -123,6 +135,7 @@ docker compose build
 ```bash
 # Full test suites (with image rebuild)
 docker compose up standard
+docker compose up advanced
 docker compose up extended
 docker compose up comprehensive
 

@@ -10,6 +10,8 @@ REM Configure Max Memory
 sqlcmd -U%DB_USER% -P%DB_PWD% -dmaster -I -e -i setup/configure.sql > log/configure.log
 REM Install Northwind
 sqlcmd -U%DB_USER% -P%DB_PWD% -dmaster -I -e -i testdata/instnwnd2017.sql > log/instnwnd2017.log
+REM Install the DDL replay test schema: database YADAMU_DDL, schema t_msddl (SQL Server 2017 or later)
+sqlcmd -U%DB_USER% -P%DB_PWD% -dmaster -I -e -i testdata/ddlTesting.sql > log/ddlTesting.log
 REM Install AdvebtureWorks
 sqlcmd -U%DB_USER% -P%DB_PWD% -dmaster -I -e -i setup/AdventureWorks.sql > log/AdventureWorks.log 
 type log\AdventureWorks.log 

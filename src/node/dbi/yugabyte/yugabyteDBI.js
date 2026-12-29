@@ -99,6 +99,11 @@ class YugabyteDBI extends YadamuDBI {
   
   get COMMIT_RATIO()                  { return 1 }
   get RETRY_LIMIT()                   { return 5 }
+
+  // DDL statements that fail with SQLSTATE 40001 'Restart read required' are retried up to DDL_RETRY_LIMIT times,
+  // waiting DDL_RETRY_DELAY ms times the attempt number before each retry.
+  get DDL_RETRY_LIMIT()               { return 5 }
+  get DDL_RETRY_DELAY()               { return 250 }
    
   // Enable configuration via command line parameters
   
@@ -230,7 +235,8 @@ class YugabyteDBI extends YadamuDBI {
 	
     this.logConnectionProperties()
 	let sqlStartTime = performance.now()
-	this.pool = new Pool(this.CONNECTION_PROPERTIES)
+	// pg-pool's default (max 10, no connection timeout) makes in-process workers beyond the ninth wait for a connection, so PARALLEL above 8 runs only 9 at once.
+	this.pool = new Pool(this.getParallelPoolProperties('max',10))
     this.SQL_TRACE.traceTiming(sqlStartTime,performance.now())
 	
 	this.pool.on('error',(err, p) => {
@@ -813,6 +819,29 @@ class YugabyteDBI extends YadamuDBI {
 	await this.executeSQL(createSchema)   
   }
   
+  async executeDDLStatement(ddlStatement) {
+
+	// YugabyteDB can fail a DDL statement with SQLSTATE 40001 'Restart read required' when the statement's own catalog reads
+	// race catalog writes just made on another connection (e.g. right after the QA harness drops and recreates the schema).
+	// The error is retryable but YugabyteDB does not retry it inside DDL, so retry the statement here. Outside an explicit
+	// transaction a failed statement has no effect, so it is safe to reissue it. Any other error is thrown as before.
+
+	let retryCount = 0
+	while (true) {
+	  try {
+	    return await this.executeSQL(ddlStatement)
+	  } catch (cause) {
+		if ((typeof cause.restartReadRequired === 'function') && cause.restartReadRequired() && !this.TRANSACTION_IN_PROGRESS && (retryCount < this.DDL_RETRY_LIMIT)) {
+		  retryCount++
+		  this.LOGGER.info([this.DATABASE_VENDOR,this.ROLE,'DDL','RETRY',retryCount],cause.message)
+		  await new Promise((resolve) => { setTimeout(resolve,this.DDL_RETRY_DELAY * retryCount) })
+		  continue
+		}
+		throw cause
+	  }
+	}
+  }
+
   async _executeDDL(ddl) {
 	
    let results = []
@@ -822,7 +851,7 @@ class YugabyteDBI extends YadamuDBI {
       results = await Promise.all(ddl.map((ddlStatement) => {
         ddlStatement = ddlStatement.replace(/%%SCHEMA%%/g,this.CURRENT_SCHEMA)
 		// this.SQL_TRACE.traceSQL(ddlStatement))
-        return this.executeSQL(ddlStatement)
+        return this.executeDDLStatement(ddlStatement)
       }))
     } catch (e) {
 	 this.LOGGER.handleException([this.DATABASE_VENDOR,this.ROLE,'DDL'],e)

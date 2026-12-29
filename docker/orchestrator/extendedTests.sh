@@ -29,7 +29,8 @@ ORACLE_26AI_STARTUP_WAIT=120
 VERTICA_STARTUP_WAIT=300
 DB2_STARTUP_WAIT=600
 COCKROACH_STARTUP_WAIT=60
-YUGABYTE_STARTUP_WAIT=60
+# Yugabyte: configureYugabyte.sh polls ysqlsh "select 1" for up to this long instead of a fixed sleep.
+export YUGABYTE_STARTUP_TIMEOUT=600
 SNOWFLAKE_STARTUP_WAIT=60
 
 log_message() {
@@ -400,8 +401,7 @@ run_test() {
             
         yugabyte)
             compose_up "docker/rdbms/yugabyte/docker-compose.yml" "YUGABYTE-01" "YugabyteDB"
-            wait_message "Waiting for YugabyteDB Startup (${YUGABYTE_STARTUP_WAIT}s)..."
-            sleep "$YUGABYTE_STARTUP_WAIT"
+            wait_message "Waiting for YugabyteDB to accept YSQL connections (up to ${YUGABYTE_STARTUP_TIMEOUT}s)..."
             configure_database "yugabyte" "YUGABYTE-01"
             run_test_suite "ydb"
             compose_down "docker/rdbms/yugabyte/docker-compose.yml" "YUGABYTE-01" "YugabyteDB"

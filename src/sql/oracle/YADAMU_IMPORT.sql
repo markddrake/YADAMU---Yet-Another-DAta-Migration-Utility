@@ -787,6 +787,10 @@ begin
                                                      else P_ORACLE_TYPE
     end;
     when P_ORACLE_TYPE = 'NCLOB'                     then return C_NCLOB_TYPE;
+    $IF DBMS_DB_VERSION.VERSION < 23 $THEN
+    -- There is no VECTOR type before 23ai: store the JSON form of the vector.
+    when P_ORACLE_TYPE = 'VECTOR'                    then return 'JSON';
+    $END
 	                                                 else return P_ORACLE_TYPE;
   end case;	  
 end;
@@ -922,11 +926,16 @@ $IF YADAMU_FEATURE_DETECTION.JSON_PARSING_SUPPORTED $THEN
 --
 		  ,JSON_VALUE(s.VALUE,'$[0]' returning NUMBER) "DATA_TYPE_LENGTH" 
 		  ,JSON_VALUE(s.VALUE,'$[1]' returning NUMBER) "DATA_TYPE_SCALE"
+		  -- A VECTOR's size constraint is [dimensions,format,storage], e.g. [1536,"FLOAT32","DENSE"]. A flexible dimension or format is null.
+		  ,JSON_VALUE(s.VALUE,'$[1]' returning VARCHAR2(16)) "VECTOR_FORMAT"
+		  ,JSON_VALUE(s.VALUE,'$[2]' returning VARCHAR2(16)) "VECTOR_STORAGE"
 --
 $ELSE
 --
 		  ,s."DATA_TYPE_LENGTH" 
 		  ,s."DATA_TYPE_SCALE" 
+		  ,NULL "VECTOR_FORMAT"
+		  ,NULL "VECTOR_STORAGE"
 --
 $END       
 --
@@ -1017,6 +1026,8 @@ $END
 			 end
            when TARGET_DATA_TYPE = 'BOOLEAN' then
              P_BOOLEAN_DATA_TYPE
+           when TARGET_DATA_TYPE = 'VECTOR' then
+             'VECTOR(' || nvl(to_char(DATA_TYPE_LENGTH),'*') || ',' || nvl(VECTOR_FORMAT,'*') || ',' || nvl(VECTOR_STORAGE,'DENSE') || ')'
 		   when (TARGET_DATA_TYPE like '% TIME ZONE') then
 		     case
 			   when DATA_TYPE_LENGTH is not NULL then
@@ -1062,6 +1073,9 @@ $END
                  'SDO_UTIL.FROM_GEOJSON("' || COLUMN_NAME || '") end'
                  $END
              end
+           when TARGET_DATA_TYPE = 'VECTOR' then
+             -- A flexible format is loaded as FLOAT64, which holds every value of the other numeric formats exactly.
+             'TO_VECTOR(OBJECT_SERIALIZATION.DESERIALIZE_VECTOR("' || COLUMN_NAME || '"),' || nvl(to_char(DATA_TYPE_LENGTH),'*') || ',' || nvl(VECTOR_FORMAT,'FLOAT64') || ',' || nvl(VECTOR_STORAGE,'DENSE') || ')'
            when TYPE_EXISTS = 1 then
              '"#' || TYPE_NAME || '"("' || COLUMN_NAME || '")'
            when TARGET_DATA_TYPE = 'BFILE' then
@@ -1155,7 +1169,7 @@ $END
              -- Maybe true / false, 1 / 0 or 01 / 00. 21c and later will not convert a JSON true/false to NUMBER (ORA-40799; 19c does),
              -- so extract the value as text and convert it in INSERT_SELECT_LIST (TO_BOOLEAN for BOOLEAN, 01/00 for RAW(1))
              'VARCHAR2(32)'
-           when TARGET_DATA_TYPE in ('JSON','BFILE') then
+           when TARGET_DATA_TYPE in ('JSON','BFILE','VECTOR') then
              C_MAX_STRING_TYPE || ' FORMAT JSON'
            when TARGET_DATA_TYPE  = 'FLOAT' then
              'NUMBER'

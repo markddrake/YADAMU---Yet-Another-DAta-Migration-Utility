@@ -35,6 +35,46 @@ class MySQLOutputManager extends YadamuOutputManager {
             return typeof col === 'object' ? JSON.stringify(col) : col
           }
           break;
+        case this.dbi.DATA_TYPES.MYSQL_VECTOR_TYPE: {
+          // A vector is written as MySQL stores it, float32 values, little endian, which keeps every value exact: VECTOR_TO_STRING prints 6 significant digits, and
+          // STRING_TO_VECTOR rejects subnormal values. It arrives as an array of numbers, or as the text of a JSON array, e.g. from a database that stores vectors as JSON.
+          // MySQL rejects a vector with a value that is not finite, and without strict mode it stores a vector with more values than the column's dimension as an empty
+          // value, with only a warning, so such rows are rejected instead. A vector can have fewer values than the dimension.
+          const dimensions = this.tableInfo.vectorDimensions?.[idx]
+          return (col,idx) => {
+            let vector = col
+            if (typeof col === 'string') {
+              try {
+                vector = JSON.parse(col)
+              } catch (e) {
+                throw new RejectedColumnValue(this.tableInfo.columnNames[idx],col)
+              }
+            }
+            if (!(Array.isArray(vector) || ArrayBuffer.isView(vector)) || Buffer.isBuffer(vector) || (vector.length === 0) || ((dimensions !== undefined) && (vector.length > dimensions))) {
+              throw new RejectedColumnValue(this.tableInfo.columnNames[idx],col)
+            }
+            const buffer = Buffer.alloc(vector.length * 4)
+            for (let i = 0; i < vector.length; i++) {
+              const value = (typeof vector[i] === 'number') ? Math.fround(vector[i]) : NaN
+              if (!Number.isFinite(value)) {
+                throw new RejectedColumnValue(this.tableInfo.columnNames[idx],col)
+              }
+              buffer.writeFloatLE(value,i * 4)
+            }
+            return buffer
+          }
+        }
+        case this.dbi.DATA_TYPES.MYSQL_SET_TYPE :
+          // A set column in a table that already exists: the members arrive as a JSON array, or as its text, e.g. from a database that stores the set as a JSON string.
+          return (col,idx) => {
+            if ((typeof col === 'string') && col.startsWith('[')) {
+              try {
+                col = JSON.parse(col)
+              } catch (e) {}
+            }
+            return Array.isArray(col) ? col.join(',') : col
+          }
+          break;
         case this.dbi.DATA_TYPES.GEOMETRY_TYPE:
   	    case this.dbi.DATA_TYPES.POINT_TYPE:
 		case this.dbi.DATA_TYPES.LINE_TYPE:
@@ -152,6 +192,14 @@ class MySQLOutputManager extends YadamuOutputManager {
     this.tableInfo.args =  '(' + Array(this.tableInfo.columnCount).fill('?').join(',')  + ')'; 
   }
  
+  checkColumnCount(row) {
+	if (this.tableInfo?.includeColumn && (row?.length === this.tableInfo.includeColumn.length)) {
+	  // The row has a value for every source column, including the generated columns that are not written.
+	  return
+	}
+	super.checkColumnCount(row)
+  }
+
   cacheRow(row) {
  
     // Apply transformations and cache transformed row.
@@ -162,6 +210,11 @@ class MySQLOutputManager extends YadamuOutputManager {
     // this.LOGGER.trace([this.constructor.name,'YADAMU WRITER',this.PIPELINE_STATE.cached],'cacheRow()')    
 	
 	try {
+
+	  if (this.tableInfo.includeColumn) {
+		// MySQL fills in the target table's generated columns, so the source's values for them are not written.
+		row = row.filter((value,idx) => { return this.tableInfo.includeColumn[idx] })
+	  }
 	  
       this.rowTransformation(row)
 
